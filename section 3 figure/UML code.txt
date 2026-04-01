@@ -1,0 +1,290 @@
+A. HP Enrollment and Authentication
+
+@startuml
+
+autonumber
+
+actor "Healthcare Professional (HP)" as HP
+participant "Agency for PatientCare (APC)\nGroup Manager" as APC
+
+== System Setup ==
+note over APC
+Generate group public key gpk
+and opening key gmk
+for the authorized prescriber group
+end note
+
+APC -> APC : Setup(1^λ)\nGenerate (gpk, gmk)
+
+== Enrollment ==
+HP -> APC : Enrollment request\nProfessional identity, license,\norganizational authorization evidence
+
+APC -> APC : Verify licensing and\norganizational authorization
+
+alt Verification successful
+    APC -> APC : Join(gpk, gmk)\nEnroll HP as group member
+    APC --> HP : Issue group membership key gsk_hp\nand group public key gpk
+else Verification failed
+    APC --> HP : Reject enrollment request
+end
+
+@enduml
+
+
+B. Prescription Issuance
+
+@startuml
+
+autonumber
+
+actor "Healthcare Professional" as HP
+actor "Patient" as PT
+
+== Ephemeral Issuer Authorization ==
+note over HP
+For each prescription issuance,
+generate a fresh ephemeral
+CL issuer key pair
+(sk_hp^CL, pk_hp^CL)
+end note
+
+HP -> HP : Generate fresh\n(sk_hp^CL, pk_hp^CL)
+
+note over HP
+Authorize the ephemeral CL public key
+using the private group membership key gsk_hp
+end note
+
+HP -> HP : sigma_grp = GSig_{gsk_hp}(pk_hp^CL)
+
+HP -> HP : auth_pres = (pk_hp^CL, sigma_grp)
+
+note over HP
+auth_pres allows later verification
+that pk_hp^CL was authorized by
+some licensed HP, without revealing which one
+end note
+
+== Prescription Construction ==
+note over HP
+Construct structured prescription pres
+with:
+- header: m_rx, m_pat, m_exp
+- medication list:
+  (m_med,1, m_dose,1), ...,
+  (m_med,nmed, m_dose,nmed)
+end note
+
+HP -> HP : Build attribute vector\nm = (m_rx, m_pat, m_exp,\n(m_med,1,m_dose,1), ...,\n(m_med,nmed,m_dose,nmed))
+
+note over HP,PT
+The patient's public key pk_pt
+is incorporated into the CL issuance relation
+to bind the credential to the intended holder
+end note
+
+== Prescription Issuance ==
+HP -> HP : sigma = CLSign_{sk_hp^CL}(m, pk_pt)
+
+HP -> HP : cred_pres = prescription credential
+
+HP --> PT : Deliver prescription package:\n(cred_pres, auth_pres)
+
+note over PT
+Patient stores:
+- cred_pres
+- auth_pres
+for later presentation to a Pharmacy
+end note
+
+@enduml
+
+
+C. Unified Zero-Knowledge Proof Generation
+
+@startuml
+
+autonumber
+
+actor "Patient (Prover)" as PT
+
+== Proof Setup ==
+note over PT
+Inputs:
+- cred_pres = (m, sigma)
+- auth_pres = (pk_hp^CL, sigma_grp)
+- Patient secret key sk_pt
+- Policy params: T (current time), B (bound)
+end note
+
+PT -> PT : Partition attributes into\nM_disclosed and M_hidden
+
+== Unified Proof Generation ==
+note over PT
+Generate randomized CL signature
+and commitments for hidden attributes
+end note
+PT -> PT : Generate CL proof commitments
+
+note over PT
+Compute Delta = m_exp - T
+and its bit decomposition for range [0,B]
+end note
+PT -> PT : Generate Pedersen commitment C_exp\nand range proof commitments
+
+note over PT
+Link the two proofs by reusing the
+shared blinding value m'_exp
+end note
+PT -> PT : Bind CL and range proofs
+
+PT -> PT : Compute Fiat-Shamir challenge\nc = Hash(all commitments, public inputs)
+
+PT -> PT : Compute responses and construct\nunified proof transcript π
+
+@enduml
+
+
+D. Unified Zero-Knowledge Proof Verification
+
+@startuml
+
+autonumber
+
+actor "Patient" as PT
+participant "Pharmacy (Verifier)" as PH
+
+== Proof Presentation ==
+PT -> PH : Submit (pi, M_disclosed, auth_pres)
+
+note over PH
+Inputs:
+- unified proof transcript pi
+- disclosed attributes M_disclosed
+- authorization certificate auth_pres
+- public parameters
+- policy inputs T, B
+- public keys pk_hp^CL, pk_pt, gpk
+end note
+
+== Phase 1: CL Credential Reconstruction ==
+PH -> PH : Reconstruct disclosed commitments
+PH -> PH : Reconstruct H''_hidden from\n(~sk_pt, {~m_i})
+PH -> PH : Reconstruct pairing commitment A'
+
+note over PH
+Checks algebraic consistency of the
+randomized CL credential sigma'
+under pk_hp^CL
+end note
+
+== Phase 2: Cryptographic Linkage Verification ==
+PH -> PH : Extract ~m_exp from CL proof responses
+PH -> PH : Reconstruct linkage commitment R'_exp
+
+note over PH
+Ensures that the expiry value used in
+the range proof is the same expiry value
+embedded in the CL credential
+end note
+
+== Phase 3: Validity Range Verification ==
+group Sum Check
+    PH -> PH : Compute C_Delta = C_exp - T*G
+    PH -> PH : Reconstruct sum commitment C'_v
+end
+
+group Sigma-OR Verification
+    loop for each bit commitment C_i
+        PH -> PH : Reconstruct (R'_{i,0}, R'_{i,1})
+        PH -> PH : Check c = c_{i,0} + c_{i,1} mod r
+    end
+end
+
+note over PH
+Checks that:
+- Delta = m_exp - T
+- Delta is correctly decomposed
+- each committed bit is valid
+- therefore Delta belongs to [0,B]
+end note
+
+== Phase 4: Global Challenge Validation ==
+PH -> PH : Aggregate reconstructed commitments:\nA', R'_exp, C'_v, {R'_{i,0}, R'_{i,1}}
+PH -> PH : Compute c' = Hash(all commitments,\nT, B, pk_hp^CL, pk_pt, ...)
+
+== Authorization Certificate Verification ==
+PH -> PH : Verify auth_pres using gpk
+
+note over PH
+Confirms that pk_hp^CL was
+authorized by a licensed healthcare
+professional without revealing identity
+end note
+
+alt c = c' and auth_pres valid
+    PH -> PH : Accept proof
+    PH --> PT : Proof accepted;\nproceed with dispensing
+else invalid proof or invalid auth_pres
+    PH -> PH : Reject proof
+    PH --> PT : Dispensing request rejected
+end
+
+@enduml
+
+
+
+E. Authorized Audit and Deanonymization of Prescriber Identity
+
+@startuml
+
+autonumber
+
+actor "Audit Requestor\n(Pharmacy / Regulator / Law Enforcement)" as AR
+participant "Agency for PatientCare\n(APC / Group Manager)" as APC
+database "Protected Enrollment\nRecords" as DB
+collections "Revocation State" as RL
+
+== 1. Triggering an Audit ==
+AR -> AR : Detect suspicious or contested prescription
+AR -> AR : Extract auth_pres = (pk_hp^CL, sigma_grp)
+AR -> APC : Submit audit request with auth_pres
+
+note right of APC
+Public verification with gpk confirms only that
+pk_hp^CL was authorized by some valid group member.
+Signer identity remains hidden to the Requestor.
+end note
+
+== 2. Cryptographic Deanonymization ==
+APC -> APC : Verify legal validity of audit request
+
+note over APC
+If request is valid, APC uses group manager
+opening key (gmk) to break anonymity
+end note
+
+APC -> APC : Execute Open(gpk, gmk, sigma_grp)
+APC -> APC : Recover signer's membership reference
+
+== 3. Identity Resolution ==
+APC -> DB : Lookup recovered membership reference
+DB --> APC : HP real-world identity & registration details
+
+APC -> APC : Resolve responsible Healthcare Professional
+
+== 4. Post-Audit Actions ==
+APC --> AR : Return resolved HP identity (if legally permitted)
+
+opt Malicious behavior confirmed
+    APC -> RL : Update system revocation state\n(Revoke member key gsk_hp)
+    
+    note right of RL
+    Revoked key can no longer generate
+    valid auth_pres for future prescriptions
+    end note
+    
+    APC -> APC : Initiate administrative or legal action
+end
+
+@enduml

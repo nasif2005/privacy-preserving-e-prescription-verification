@@ -1,0 +1,1581 @@
+%\documentclass[conference]{IEEEtran}
+\documentclass[12pt]{article}
+
+%\IEEEoverridecommandlockouts
+% The preceding line is only needed to identify funding in the first footnote. If that is unneeded, please comment it out.
+\usepackage{fullpage}[letter] % %
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts,amsthm}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{enumerate}
+\usepackage{enumitem}
+\usepackage{multirow} 
+\usepackage{longtable}
+
+
+\usepackage{caption}
+\usepackage{lscape}
+\usepackage{url}
+
+\newcommand{\Hash}{\mathsf{Hash}}
+
+
+
+\newtheorem{definition}{Definition}
+\newtheorem{lemma}{Lemma}
+\newtheorem{theorem}{Theorem}
+\newtheorem{corollary}{Corollary}
+
+% temporary, for troubleshooting and documenting.
+\usepackage{cancel}
+\usepackage{ulem} % xout, sout
+\def\macouleur{\textcolor{blue}}
+\def\mycoulour{\textcolor{red}}
+
+
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+\graphicspath{ {./images/} } %Importing a figure
+
+
+% Increase the depth of numbering
+\setcounter{secnumdepth}{5}
+\setcounter{tocdepth}{5}
+
+
+% Modify line numbering to use a custom starting value
+\makeatletter
+\algrenewcommand\alglinenumber[1]{\number\value{ALG@line}:}
+\makeatother
+
+
+
+
+% Customize algorithm numbering for specific cases
+\renewcommand{\thealgorithm}{\arabic{algorithm}} % Default numbering style
+\newcommand{\customalgorithmnumber}[1]{%
+    \setcounter{algorithm}{#1}%
+    \addtocounter{algorithm}{-1}%
+}
+
+% Modify the line numbering to respect the global line counter
+\makeatletter
+\newcounter{lineoffset} % Define a new counter for the line offset
+\setcounter{lineoffset}{0} % Default offset is 0
+\algrenewcommand\alglinenumber[1]{\number\numexpr#1+\value{lineoffset}\relax:} % Add offset to line numbers
+\makeatother
+
+
+
+\begin{document}
+\title{A Privacy-Preserving Framework for Electronic Prescription Verification}
+
+
+
+\maketitle
+
+
+\begin{abstract}
+Electronic prescription systems are widely used to support efficient and auditable medication dispensing. During prescription verification, pharmacies typically need to establish prescriber authorization, patient ownership, and compliance with validity constraints. At the same time, prescription records contain sensitive medical information, creating tension between verification requirements and data minimization principles.
+
+Conventional approaches typically rely on full-record presentation and public-key-based signatures bound to persistent identifiers. While this model supports authenticity and accountability, it may expose more information than is necessary for a single dispensing interaction and can enable cross-transaction linkability of both patients and prescribers. Moreover, policy checks such as prescription validity often depend on attributes that are not desirable to disclose during verification.
+
+This paper proposes a privacy-preserving prescription verification framework that addresses these challenges at the system level. The framework integrates three functions within a unified workflow: anonymous-yet-accountable prescriber authorization, selective disclosure of prescription attributes, and privacy-preserving verification of validity constraints over hidden attributes. To address the consistency gap that can arise in naive compositions of credential proofs and policy proofs, the framework introduces a unified proof construction that binds credential possession and hidden-attribute validity verification to a single underlying witness, thereby mitigating cross-component substitution attacks under the stated proof construction. The design aims to reduce unnecessary information exposure during dispensing while preserving accountability under authorized audit conditions.
+
+The framework is analyzed under an explicit threat model and trust assumptions, and its protocol behavior is examined using symbolic verification. In addition, a custom-built simulator is used to evaluate computational overhead under synthetic workloads. The simulation results indicate low cryptographic-processing latency under the evaluated synthetic conditions, while excluding network, storage, and user-interface overheads.
+\end{abstract}
+
+
+
+\section{Introduction}\label{sec:introduction}
+
+Electronic prescription systems \cite{samadbeik_copmarative_2017, porterfield_electronic_2014} have become an established component of modern healthcare infrastructures, supporting efficient, auditable, and large-scale medication dispensing. During medication dispensing at the pharmacy, prescription verification typically needs to establish that an authorized healthcare professional issued a prescription, that the presenter is the legitimate holder of the prescription, and that the prescription satisfies applicable validity constraints, such as remaining within its permitted dispensing window. At the same time, prescription records contain sensitive medical information, creating significant privacy requirements in healthcare workflows.
+
+Regulatory frameworks such as the General Data Protection Regulation (GDPR) and the Health Insurance Portability and Accountability Act (HIPAA) impose important obligations regarding the handling of personal health information, including lawful processing, data minimization, and accountability. However, these frameworks primarily define what must be achieved from a legal perspective rather than how these requirements should be enforced at the system level. Consequently, regulatory compliance alone does not by itself establish technical privacy guarantees such as selective disclosure, unlinkability across repeated presentations, or anonymous-yet-accountable prescriber authorization.
+
+In conventional electronic prescription systems \cite{figge_technology_2013, kar13770}, prescription verification is commonly realized through full-document presentation and Public Key Infrastructure (PKI)-based digital signatures bound to persistent identifiers. This approach supports straightforward authenticity and accountability checks, but it also exposes more information than is generally necessary for medication dispensing. From the patient's perspective, pharmacies may gain access to a broader prescription context than is needed for a single dispensing request, including unrelated medications and temporal metadata. From the prescriber's perspective, repeated use of static professional identifiers can enable longitudinal linkability across transactions. At the same time, healthcare accountability requirements generally preclude fully anonymous prescription issuance, since authorized entities may need to identify the responsible prescriber in cases of fraud, malpractice, or controlled-substance misuse.
+
+Privacy-preserving credential systems and zero-knowledge techniques \cite{schanzenbach_zklaims_2019, sucasas_attribute-based_2023} provide useful building blocks for addressing parts of this problem. In particular, attribute-based credentials support selective disclosure, while anonymous authentication mechanisms can reduce unnecessary identity exposure. However, electronic prescription workflows introduce an additional challenge: policy compliance often depends on protected attributes that should remain hidden during verification. For example, determining whether a prescription remains valid at the current time requires verifying a condition on a hidden expiry value without revealing the value itself. Standard credential-presentation mechanisms do not natively capture this combination, and loosely composing credential proofs with separate policy proofs may leave consistency relationships under-specified. This creates a consistency gap in which independently valid proof components may correspond to different underlying attribute values.
+
+This paper therefore proposes a privacy-preserving prescription verification framework that realizes three system functions: anonymous-yet-accountable prescriber authorization, selective disclosure of prescription data, and privacy-preserving verification of prescription validity. To realize these functions, the framework combines three cryptographic mechanisms. First, prescriber authorization is realized using the Boneh-Boyen-Shacham (BBS04) group signature scheme \cite{boneh2004short}, allowing a prescription-issuer key to be verified as originating from a licensed healthcare professional while preserving prescriber anonymity during normal operation and supporting traceability under authorized audit conditions. Second, prescription credentials are instantiated using a bilinear pairing-based Camenisch-Lysyanskaya (CL) signature scheme \cite{camenisch2004signature}, enabling selective disclosure of prescription attributes and unlinkable presentation. Third, policy compliance is captured through a unified non-interactive zero-knowledge (NIZK) proof that combines proof of credential possession with a range-constrained validity proof over a hidden expiry attribute. This unified design reduces the risk of inconsistencies between components of separate proofs.
+An overview of the full system architecture is shown in Fig.~\ref{fig:pppv-architecture}.
+
+The key contributions of this work are as follows:
+
+\begin{itemize}
+    \item \textbf{Anonymous Prescriber Authorization with Conditional Accountability:}
+    The framework uses a BBS04-based group signature mechanism, allowing prescriptions to be verified as originating from a licensed healthcare professional without revealing the prescriber's identity during pharmacy verification, while still supporting authorized traceability during audits.
+
+    \item \textbf{Selective Disclosure of Prescription Attributes:}
+    The framework employs CL-signature-based prescription credentials to enable patients to reveal only the information needed for a medication dispensing request, thereby reducing over-disclosure of unrelated prescription data.
+
+    \item \textbf{Unified Proof Construction for Consistency-Preserving Policy Verification:}
+    The framework introduces a unified non-interactive proof construction that enforces cross-component consistency between prescription-credential possession and hidden-attribute policy verification. In particular, it binds credential verification and expiry-based validity checking to a single shared underlying witness, thereby reducing the risk of substitution attacks that can arise under naïve composition of separate proof components.
+
+    \item \textbf{Security and Privacy Analysis:}
+    The framework is analyzed under an explicit threat model and trust assumptions, and its intended security and privacy properties are examined through system-level claims and proof sketches grounded in the assumed guarantees of the underlying cryptographic primitives.
+
+    \item \textbf{Performance Evaluation:}
+    The framework is evaluated using a custom-built simulator that models
+    the computational cost of the proposed cryptographic procedures under
+    synthetic workloads based on prescription data.
+\end{itemize}
+
+The remainder of this paper is organized as follows. Section~\ref{sec:background} presents the necessary background and discusses the privacy challenges in electronic prescription systems. Section~\ref{sec:design_overview_of_the_framework} describes the proposed framework and its underlying protocols. Section~\ref{sec:security_and_privacy_analysis} analyzes the security and privacy properties of the framework under the stated assumptions. Section~\ref{sec:performance_measurement_and_evaluation} presents the performance evaluation. Finally, Section~\ref{sec:discussion_conclusion_and_future_work} concludes the paper.
+
+
+
+\section{Background}\label{sec:background}
+
+
+This section provides the background necessary to contextualize the proposed prescription verification framework.
+Section~\ref{subsec:privacy_challenges_electronic_prescription_systems}
+first discusses the privacy limitations of conventional electronic
+prescription workflows and highlights the design requirements that arise
+from selective disclosure, hidden-attribute policy checking, and
+prescriber accountability. Section~\ref{subsec:cryptographic_foundations}
+then summarizes the cryptographic foundations underlying the framework,
+including the bilinear pairing setting, the BBS04 group signature
+scheme, and the attribute-based credential and proof-of-knowledge
+mechanisms used in the subsequent design.
+
+
+\subsection{Privacy Challenges in Electronic Prescription Systems}
+\label{subsec:privacy_challenges_electronic_prescription_systems}
+
+Prescription verification during pharmacy medication dispensing typically requires establishing three properties: first, that the prescription was issued by an authorized healthcare professional; second, that the presenter is the legitimate holder of the prescription; and third, that the prescription satisfies applicable validity constraints, such as remaining within its permitted dispensing window. These requirements are necessary for safe and compliant medication dispensing.
+
+In conventional electronic prescription systems, these goals are commonly realized through presentation of the full prescription record and PKI-based digital signatures bound to persistent identifiers \cite{samadbeik_copmarative_2017, porterfield_electronic_2014, figge_technology_2013}. Under this model, the pharmacy verifies the authenticity of the prescription, checks the associated prescriber identity through static credentials, and evaluates whether the presented record satisfies the relevant dispensing rules. While this approach supports authenticity and accountability checks, it also exposes more information than is typically necessary for verification in medication dispensing workflows.
+
+From the patient's perspective, this prescription verification model creates systematic over-disclosure. To validate a single dispensing request, the pharmacy may gain access to the patient's broader prescription context, including unrelated medications, diagnostic indicators, and other prescription details not needed for the immediate transaction \cite{samadbeik_copmarative_2017, porterfield_electronic_2014, figge_technology_2013}. This expands the potential privacy exposure of prescription workflows and is difficult to reconcile with the principle of data minimization reflected in modern privacy regulation \cite{nass_beyond_2009}.
+
+One possible way to reduce this over-disclosure is to issue a separate prescription credential for each medication, thereby limiting the information revealed during dispensing. However, this approach only partially addresses the disclosure problem. First, it fragments the prescription context. 
+In practice, healthcare professionals often prescribe multiple medications as part of a coordinated treatment plan, for example, to manage side effects, dosage dependencies, or drug interactions.
+
+
+Second, it introduces additional administrative and computational overhead, since each medication would require separate generation, transmission, storage, and verification of prescription data. Third, isolating medications does not by itself prevent the leakage of other sensitive attributes, such as prescription metadata that could be used to link transactions to the patient.
+
+
+More generally, selective disclosure alone is insufficient for electronic prescription workflows. Prescription verification often requires checking dynamic policy constraints, such as whether a prescription remains valid at the current time, while avoiding disclosure of the exact protected attribute used to make that decision. Checking such constraints requires verifying conditions over hidden attributes without revealing the underlying attribute values. Standard credential-presentation mechanisms do not natively provide this capability without additional zero-knowledge constructions \cite{camenisch2004signature, sucasas_attribute-based_2023, boudot2000efficient}. Separately composing credential proofs and policy proofs can also introduce consistency and binding problems.
+
+
+From the prescriber's perspective, conventional verification also creates a distinct privacy challenge. Existing systems typically rely on persistent healthcare professional identifiers, such as professional certificates or licensing numbers, to establish prescription legitimacy. Although these identifiers support straightforward verification, their repeated use across transactions enables pharmacies and intermediaries to correlate prescribing events over time \cite{kosseim2009privacy}. Such linkability may reveal prescribing patterns, areas of specialization, or recurring clinical relationships. At the same time, fully anonymous prescription authorization is generally incompatible with healthcare accountability requirements, since authorized entities may still need to identify the responsible prescriber in cases of fraud, malpractice, or controlled-substance misuse \cite{figge_technology_2013}.
+
+
+These considerations suggest that privacy-preserving prescription verification requires more than coarse-grained document protection or partial attribute hiding. A privacy-preserving framework should jointly support selective disclosure of prescription attributes, verification of policy constraints over hidden attributes, and prescriber authorization that remains anonymous during routine operation while enabling traceability under authorized audit conditions.
+
+From a capability perspective, existing approaches address these requirements only in isolation. Attribute-based credential systems support selective disclosure but do not inherently enforce policy constraints over hidden attributes. Range-proof constructions enable verification of conditions on concealed values, but do not ensure that the verified value is bound to a valid credential. Conventional PKI-based solutions provide straightforward authentication and policy enforcement but rely on persistent identifiers, thereby introducing systematic over-disclosure. As a result, no single mechanism simultaneously enforces selective disclosure, hidden-attribute policy validation, and consistency across proof components.
+
+
+
+\subsection{Cryptographic Foundations}
+\label{subsec:cryptographic_foundations}
+
+This subsection summarizes the cryptographic building blocks
+underlying the proposed framework. Section~\ref{subsubsec:bilinear-pairing}
+first introduces the bilinear pairing setting used throughout the
+construction. Section~\ref{subsubsec:bbs04} then presents the BBS04
+group signature scheme, which supports anonymous prescriber
+authorization with conditional accountability. Finally,
+Section~\ref{subsubsec:cl-credentials} describes the attribute-based
+credential and proof-of-knowledge mechanisms used to realize selective
+disclosure and privacy-preserving proof generation.
+
+
+\subsubsection{Bilinear Pairings} \label{subsubsec:bilinear-pairing}
+
+Let $\mathbb{G}_1$, $\mathbb{G}_2$, and $\mathbb{G}_T$ be cyclic groups of prime order $r$. 
+A bilinear pairing is an efficiently computable map
+\[
+e : \mathbb{G}_1 \times \mathbb{G}_2 \rightarrow \mathbb{G}_T.
+\]
+
+Let $g_1 \in \mathbb{G}_1$ and $g_2 \in \mathbb{G}_2$ denote generators. 
+The groups $\mathbb{G}_1$ and $\mathbb{G}_2$ are distinct cyclic groups with no efficiently computable isomorphism between them.
+
+The pairing $e$ satisfies the following properties:
+
+\begin{enumerate}
+    \item \textbf{Bilinearity:} For all $a,b \in \mathbb{Z}_r$,
+    \[
+    e(a g_1, b g_2) = e(g_1, g_2)^{ab}.
+    \]
+
+    \item \textbf{Non-degeneracy:}
+    \[
+    e(g_1, g_2) \neq 1.
+    \]
+
+    \item \textbf{Efficient Computability:} The value $e(u,v)$ can be computed efficiently for all $u \in \mathbb{G}_1$ and $v \in \mathbb{G}_2$.
+\end{enumerate}
+
+
+\subsubsection{BBS04 Group Signatures} \label{subsubsec:bbs04}
+
+Group signatures enable a member of a managed group to produce signatures that are verifiable under a common group public key while preserving signer anonymity, with the ability for a designated group manager to reveal the signer’s identity under authorized conditions. 
+
+The proposed framework employs the BBS04 pairing-based short group signature scheme~\cite{boneh2004short}, which is secure under the Strong Diffie-Hellman (SDH) and Linear assumptions in bilinear groups.
+
+A group signature scheme consists of the following polynomial-time algorithms:
+\begin{description}
+    \item \textsf{Setup}$(1^\lambda)$: Generates the group public key $gpk$ and the group manager's opening key $gmk$.
+    
+    \item \textsf{Join}$(gpk, gmk)$: Issues a private group signing key $gsk$ to an enrolled member.
+    
+    \item \textsf{Sign}$(gpk, gsk, m)$: Produces a group signature $\sigma_{\mathrm{grp}}$ on the message $m$.
+    
+    \item \textsf{Verify}$(gpk, m, \sigma_{\mathrm{grp}})$: Outputs $1$ if $\sigma_{\mathrm{grp}}$ is valid, and $0$ otherwise.
+    
+    \item \textsf{Open}$(gpk, gmk, \sigma_{\mathrm{grp}})$: Recovers the identity of the signer from a valid signature.
+\end{description}
+
+The scheme provides \emph{anonymity}, ensuring that signatures do not reveal the signer's identity during verification, and \emph{traceability}, allowing the group manager to identify the signer when required. These properties are used in the proposed framework to support anonymous prescription authorization with conditional accountability.
+
+
+\subsubsection{Attribute-Based Credentials and Proofs of Knowledge} 
+\label{subsubsec:cl-credentials}
+
+Attribute-based credential systems enable a user to obtain a signature over a set of attributes and later prove possession of this credential without revealing all the underlying information. 
+
+In this work, credentials are instantiated with a bilinear pairing-based variant of the CL signature scheme~\cite{camenisch2004signature}, enabling efficient zero-knowledge proofs of knowledge (PoK) and selective disclosure.
+
+Let a credential encode an attribute vector
+\[
+\mathbf{m} = (m_1, \ldots, m_L), \quad m_i \in \mathbb{Z}_r,
+\]
+represented using public generators 
+\[
+H_1, \ldots, H_L \in \mathbb{G}_1.
+\]
+The aggregate attribute commitment is expressed as
+\[
+H_{\mathbf{m}} = \sum_{i=1}^{L} m_i H_i.
+\]
+
+During credential presentation, the user partitions the attribute indices into two disjoint sets: a disclosed set $M_{\mathrm{disclosed}}$ and a hidden set $M_{\mathrm{hidden}}$. The aggregate commitment can thus be viewed as the sum of its disclosed and hidden components: $H_{\mathbf{m}} = \sum_{i \in M_{\mathrm{disclosed}}} m_i H_i + \sum_{i \in M_{\mathrm{hidden}}} m_i H_i$.
+
+A PoK is then constructed to demonstrate possession of a valid credential while revealing only the attributes in $M_{\mathrm{disclosed}}$. The proof ensures that:
+\begin{itemize}
+    \item the credential signature is valid under the issuer’s public key,
+    \item the disclosed attributes are authentic,
+    \item the hidden attributes remain confidential.
+\end{itemize}
+
+Furthermore, the underlying signature can be randomized prior to proof generation, ensuring that multiple presentations of the same credential are unlinkable.
+This selective disclosure and proof-of-knowledge capability forms the basis for constructing predicates over hidden attributes, including the unified range-constrained proof developed in Section~\ref{subsec:unified_zero_knowledge_proof_generation} and detailed in Appendix~\ref{sec:modified_cl_credential_proof_of_knowledge_with_range_validity_constraint}.
+
+
+
+
+\section{Design Overview of the Framework}
+\label{sec:design_overview_of_the_framework}
+
+This section describes the architecture and operational design of the
+proposed prescription verification framework.
+Section~\ref{subsec:system_entities} first identifies the system
+entities and their roles within the framework.
+Sections~\ref{subsec:hp_enrollment_and_authentication} and
+\ref{subsec:prescription_issuance} then present the protocols for
+prescriber enrollment and authorization, and prescription credential
+issuance, respectively.
+Sections~\ref{subsec:unified_zero_knowledge_proof_generation} and
+\ref{subsec:unified_zero_knowledge_proof_verification} next describe
+the unified zero-knowledge proof generation and verification procedures
+performed by the patient and the pharmacy.
+Finally, Section~\ref{subsec:accountability_audit_mechanism}
+describes the accountability and audit mechanism that supports
+authorized deanonymization of the prescriber when required.
+Figure~\ref{fig:pppv-architecture} presents the architecture of the proposed framework, along with its trust boundaries and end-to-end verification flow.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\linewidth]{Privacy-Preserving Prescription Verification Architecture Block Diagram.pdf}
+\caption{Privacy-preserving prescription verification architecture, showing entities, trust boundaries, and end-to-end verification flow.}
+\label{fig:pppv-architecture}
+\end{figure}
+
+\subsection{System Entities}
+\label{subsec:system_entities}
+
+The proposed framework involves four primary entities responsible for issuing, presenting, and verifying prescription credentials.
+
+\textbf{Agency for PatientCare (APC)}
+The APC is a trusted regulatory body responsible for system initialization and credential governance. The APC generates the global cryptographic parameters and manages the group membership infrastructure used for anonymous authentication. During enrollment, the APC verifies the professional credentials of healthcare professionals and issues group membership keys that allow authorized prescribers to produce anonymous but accountable signatures.
+
+\textbf{Healthcare Professional (HP)}
+An HP represents a licensed medical practitioner authorized to issue prescriptions. After successful enrollment with the APC, the HP receives a group membership key enabling the generation of anonymous group signatures. When issuing a prescription, the HP generates a credential containing prescription attributes and signs the prescription attributes using the credential scheme described later.
+
+\textbf{Patient}
+The patient is the owner of the prescription credential issued by the healthcare professional. The patient stores the credential locally and later presents it to a pharmacy when requesting medication dispensing. During presentation, the patient generates a zero-knowledge proof demonstrating possession of a valid prescription and compliance with the prescription validity policy without revealing sensitive attributes.
+
+\textbf{Pharmacy}
+The Pharmacy acts as the verifier during the prescription presentation phase.
+Upon receiving a prescription from a Patient, the Pharmacy verifies the
+authenticity of the prescription credential and the associated zero-knowledge
+proof. Successful verification establishes that:
+(i) the prescription was issued by an authorized healthcare professional,
+(ii) the Patient presenting the prescription is the legitimate owner of the
+credential,
+(iii) the prescription remains valid (e.g., within its validity period), and
+(iv) the prescription satisfies the applicable policy constraints (e.g.,
+regulatory limits on medication usage).
+
+Upon successful verification, the Pharmacy proceeds to dispense the prescribed
+medication.
+
+To establish its own legitimacy within the system, the Pharmacy possesses a
+credential issued by the APC. This legitimacy
+credential enables Patients to verify that they are interacting with an
+authorized Pharmacy entity, thereby preventing interactions with unauthorized
+or malicious verifiers.
+
+
+
+\subsection{HP Enrollment and Authentication}
+\label{subsec:hp_enrollment_and_authentication}
+
+The objective of this protocol is to establish an anonymous yet accountable authorization mechanism for prescribers. It ensures that any prescription can later be verified as originating from a licensed healthcare professional, while preventing disclosure of the prescriber's identity during routine verification. This anonymity reduces unnecessary exposure of clinical relationships and helps mitigate contextual profiling by dispensing pharmacies.
+
+This protocol involves two entities: APC, acting as the group manager, and the HP, acting as a group member.
+
+Group signatures are well suited to the system requirements because they allow an enrolled healthcare professional to sign messages on behalf of the authorized prescriber group while preserving signer anonymity. At the same time, the group manager retains the opening capability required to reveal the signer's identity when accountability is mandated by regulatory or legal authorities.
+
+During system setup, the APC generates the prescriber-group public key $gpk$ and the opening key $gmk$. During enrollment, the APC verifies the healthcare professional's licensing and organizational authorization. Upon successful verification, the APC enrolls the healthcare professional as a member of the authorized prescriber group and issues a private group membership signing key $gsk_{\mathrm{hp}}$. This key enables the healthcare professional to generate anonymous group signatures that can later be verified using $gpk$.
+
+The interaction between the APC and the healthcare professional for group membership enrollment is illustrated in the sequence diagram in Fig.~\ref{fig:hp_enrollment}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=8cm]{A. HP Enrollment and Authentication.pdf}
+\caption{Sequence diagram illustrating HP enrollment with APC for group membership issuance}
+\label{fig:hp_enrollment}
+\end{figure}
+
+
+
+\subsection{Prescription Issuance}\label{subsec:prescription_issuance}
+
+The objective of this protocol is to generate a verifiable electronic prescription credential for the Patient. This credential enables the Patient to later present a prescription to a dispensing pharmacy while selectively disclosing only the information necessary for medication dispensing, thereby reducing unnecessary exposure of their broader medical profile.
+
+This protocol involves two entities: the HP, acting as the credential issuer, and the Patient, acting as the credential receiver and holder.
+
+To support unlinkable credential presentations and selective attribute disclosure, the protocol employs a bilinear pairing-based CL signature scheme.
+
+\paragraph*{Ephemeral Issuer Authorization}
+To reduce linkability across prescriptions issued by the same healthcare professional, the HP does not rely on a static CL issuer key. Instead, for each prescription issuance, the HP generates a fresh ephemeral CL issuer key pair
+\[
+(sk_{\mathrm{hp}}^{\mathrm{CL}},\, pk_{\mathrm{hp}}^{\mathrm{CL}}).
+\]
+The HP then uses their private group membership key $gsk_{\mathrm{hp}}$ (obtained during enrollment) to produce a BBS group signature on $pk_{\mathrm{hp}}^{\mathrm{CL}}$. This yields the authorization certificate:
+\[
+\mathsf{auth}_{\mathrm{pres}} = \big(pk_{\mathrm{hp}}^{\mathrm{CL}},\; \sigma_{\mathrm{grp}}\big),
+\]
+where
+\[
+\sigma_{\mathrm{grp}} = \mathrm{GSig}_{gsk_{\mathrm{hp}}}\!\left(pk_{\mathrm{hp}}^{\mathrm{CL}}\right).
+\]
+This certificate allows a pharmacy to verify, using the group public key $gpk$, that the ephemeral CL issuer key was authorized by a licensed healthcare professional, while not revealing the specific identity of the issuer under normal verification conditions.
+
+\paragraph*{Prescription Structure and Issuance}
+
+Let $\mathsf{pres}$ denote the structured prescription generated by the healthcare professional. The prescription consists of a fixed header and a medication list. The header includes a prescription identifier, a patient reference, and an expiry timestamp. The medication list contains $n_{\mathrm{med}}$ prescribed items, where each item consists of a medication identifier and dosage information.
+
+To support credential issuance using the CL signature scheme, the healthcare professional encodes the prescription as an ordered attribute vector
+\[
+\mathbf{m} =
+\big(
+m_{\mathrm{rx}},\;
+m_{\mathrm{pat}},\;
+m_{\mathrm{exp}},\;
+(m_{\mathrm{med},1}, m_{\mathrm{dose},1}),\;
+\ldots,\;
+(m_{\mathrm{med},n_{\mathrm{med}}}, m_{\mathrm{dose},n_{\mathrm{med}}})
+\big).
+\]
+
+All attributes in $\mathbf{m}$ are encoded as elements of $\mathbb{Z}_r$ to ensure consistency with the scalar field of the underlying bilinear-group setting.
+
+Here, $m_{\mathrm{rx}}$ denotes the prescription identifier, $m_{\mathrm{pat}}$ denotes a privacy-preserving patient reference, and $m_{\mathrm{exp}} \in \mathbb{Z}_r$ encodes the prescription expiry time as an integer represented in the scalar field $\mathbb{Z}_r$ associated with the underlying bilinear group used by the CL signature scheme. For each $j \in \{1, \ldots, n_{\mathrm{med}}\}$, the pair $(m_{\mathrm{med},j}, m_{\mathrm{dose},j})$ represents one prescribed medication item.
+
+To bind the credential to the intended holder, the patient's public key $pk_{\mathrm{pt}}$ is incorporated into the CL issuance relation. This construction ensures that only the corresponding patient, possessing the secret key $sk_{\mathrm{pt}}$, can later generate a valid proof of possession.
+
+During issuance, the healthcare professional uses the ephemeral CL signing key $sk_{\mathrm{hp}}^{\mathrm{CL}}$ to compute a CL signature $\sigma$ over the attribute vector $\mathbf{m}$ together with the patient public key $pk_{\mathrm{pt}}$.
+
+The resulting prescription credential is defined as
+\[
+\mathsf{cred}_{\mathrm{pres}} = (\mathbf{m}, \sigma).
+\]
+
+The complete prescription package delivered to the patient consists of:
+\[
+(\mathsf{cred}_{\mathrm{pres}},\; \mathsf{auth}_{\mathrm{pres}}),
+\]
+where $\mathsf{auth}_{\mathrm{pres}} = \big(pk_{\mathrm{hp}}^{\mathrm{CL}}, \sigma_{\mathrm{grp}}\big)$ certifies that the ephemeral issuer key was authorized by a licensed healthcare professional under the group signature scheme.
+
+The interaction between the healthcare professional and the patient during prescription credential issuance is illustrated in Fig.~\ref{fig:prescription_issuance}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=9cm]{B. Prescription Issuance.pdf}
+\caption{Sequence diagram illustrating the issuance of a prescription credential from the HP to the patient}
+\label{fig:prescription_issuance}
+\end{figure}
+
+
+
+\subsection{Unified Zero-Knowledge Proof Generation}
+\label{subsec:unified_zero_knowledge_proof_generation}
+
+The patient generates a single non-interactive zero-knowledge proof that simultaneously demonstrates three properties: (1) possession of a valid prescription credential issued under the ephemeral CL issuer public key \(pk_{\mathrm{hp}}^{\mathrm{CL}}\), (2) authenticity of the selectively disclosed prescription attributes, and (3) compliance with the prescription validity policy, without revealing the hidden expiry attribute \(m_{\mathrm{exp}}\) to the pharmacy.
+
+All scalar values used in this proof, including credential attributes, witness values, commitment blindings, Fiat--Shamir challenges, and response values, are defined over the scalar field \(\mathbb{Z}_r\) associated with the underlying bilinear group. In particular, the hidden expiry attribute satisfies \(m_{\mathrm{exp}} \in \mathbb{Z}_r\). The verification-time input \(T_{\mathrm{ver}}\) is encoded as a scalar \(\tau_{\mathrm{ver}} \in \mathbb{Z}_r\) before being used in the proof. Operationally, both timestamps are treated as bounded integers prior to encoding, with
+\[
+m_{\mathrm{exp}},\, T_{\mathrm{ver}} \in [0,2^\tau).
+\]
+
+At a high level, the prover demonstrates knowledge of a valid CL credential bound to the intended patient holder, with hidden expiry attribute \(m_{\mathrm{exp}}\), satisfying
+\[
+\Delta = m_{\mathrm{exp}} - \tau_{\mathrm{ver}} \in \mathbb{Z}_r, \qquad \Delta \in [0,B],
+\]
+where \(T_{\mathrm{ver}}\) denotes the verification-time input provided by the pharmacy, \(\tau_{\mathrm{ver}}\) is its encoding in \(\mathbb{Z}_r\), and \(B\) is the public regulatory bound on prescription validity. It is assumed that
+\[
+2^\tau + B < r,
+\]
+so subtraction between encoded timestamps preserves the intended integer semantics (without modular wraparound) throughout the validity check. This formulation ensures that prescription validity is evaluated with respect to the time of presentation rather than the time of issuance.
+
+\subsubsection{Patient PoK Generation for the Prescription}
+
+The patient generates a single non-interactive zero-knowledge proof that simultaneously demonstrates three properties: (1) possession of a valid prescription credential issued under the ephemeral CL issuer public key \(pk_{\mathrm{hp}}^{\mathrm{CL}}\), (2) authenticity of the selectively disclosed prescription attributes, and (3) compliance with the prescription validity policy, without revealing the hidden expiry attribute \(m_{\mathrm{exp}}\) to the pharmacy.
+
+All scalar values used in this proof, including credential attributes, witness values, commitment blindings, Fiat--Shamir challenges, and response values, are defined over the scalar field \(\mathbb{Z}_r\) associated with the underlying bilinear group. In particular, the hidden expiry attribute satisfies \(m_{\mathrm{exp}} \in \mathbb{Z}_r\). The verification-time input \(T_{\mathrm{ver}}\) is encoded as a scalar \(\tau_{\mathrm{ver}} \in \mathbb{Z}_r\) before being used in the proof. Operationally, both timestamps are treated as bounded integers prior to encoding, with
+\[
+m_{\mathrm{exp}},\, T_{\mathrm{ver}} \in [0,2^\tau).
+\]
+
+At a high level, the prover demonstrates knowledge of a valid CL credential bound to the intended patient holder, with hidden expiry attribute \(m_{\mathrm{exp}}\), satisfying
+\[
+\Delta = m_{\mathrm{exp}} - \tau_{\mathrm{ver}} \in \mathbb{Z}_r, \qquad \Delta \in [0,B],
+\]
+where \(T_{\mathrm{ver}}\) denotes the verification-time input provided by the pharmacy, \(\tau_{\mathrm{ver}}\) is its encoding in \(\mathbb{Z}_r\), and \(B\) is the public regulatory bound on prescription validity. It is assumed that
+\[
+2^\tau + B < r,
+\]
+so subtraction between encoded timestamps preserves the intended integer semantics (without modular wraparound) throughout the validity check. This formulation ensures that prescription validity is evaluated with respect to the time of presentation rather than the time of issuance.
+
+The proof proceeds by first generating a standard CL proof of knowledge for the credential (demonstrating possession of \(\sigma\) and correctness of the selectively disclosed attributes while hiding the remaining attributes in \(M_{\mathrm{hidden}}\)). Simultaneously, the prover constructs a range-proof sub-protocol over the hidden expiry attribute. Concretely, the prover commits to each bit of \(\Delta = m_{\mathrm{exp}} - \tau_{\mathrm{ver}}\) using Pedersen commitments \(C_i = (b_i \cdot 2^i)G + r_i H\). For each \(C_i\), a \(\Sigma\)-OR proof shows that the committed coefficient is either \(0\) or exactly \(2^i\) (i.e., the bit \(b_i\) is well-formed). A separate linear sum proof then shows that the committed bits algebraically add up to the hidden \(\Delta\).
+
+To prevent substitution attacks, the range-proof sub-protocol re-uses the *same* blinded witness \(m'_{\mathrm{exp}}\) that appears in the CL hidden-attribute proof. All commitments from both the CL credential proof and the range-proof component are incorporated into a single Fiat--Shamir challenge
+\[
+c = \mathsf{Hash}(\text{all commitments, public inputs}) \in \mathbb{Z}_r,
+\]
+yielding a unified non-interactive proof transcript. This binding guarantees that the expiry value evaluated in the range proof is identical to the expiry attribute hidden inside the credential.
+
+The complete proof-generation procedure is given in Algorithm~\ref{alg:A3} in Appendix~\ref{sec:modified_cl_credential_proof_of_knowledge_with_range_validity_constraint}.
+
+During verification, the pharmacy uses the ephemeral CL issuer public key \(pk_{\mathrm{hp}}^{\mathrm{CL}}\) to verify the prescription proof, and separately verifies the authorization certificate
+\[
+\mathsf{auth}_{\mathrm{pres}} = \big(pk_{\mathrm{hp}}^{\mathrm{CL}}, \sigma_{\mathrm{grp}}\big)
+\]
+using the prescriber-group public key \(gpk\), confirming that the issuer key was authorized by a licensed healthcare professional under the group signature scheme.
+
+The interaction between the patient and the pharmacy during unified zero-knowledge proof generation and presentation is illustrated in Fig.~\ref{fig:zk_proof_generation}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=7cm]{C. Unified Zero-Knowledge Proof Generation.pdf}
+\caption{Sequence diagram illustrating the unified zero-knowledge proof generation by the patient prior to pharmacy presentation}
+\label{fig:zk_proof_generation}
+\end{figure}
+
+
+
+
+\subsection{Unified Zero-Knowledge Proof Verification}
+\label{subsec:unified_zero_knowledge_proof_verification}
+
+The objective of this protocol is for the pharmacy, acting as the verifier, to independently validate the unified NIZK proof presented by the patient. Successful verification establishes that the patient possesses a valid prescription credential issued under the authorized ephemeral CL issuer key, that the credential is bound to the intended patient, and that the hidden expiry attribute satisfies the prescription validity constraint with respect to the verification-time input.
+
+Upon receiving the proof transcript, the selectively disclosed prescription attributes, and the authorization certificate $\mathsf{auth}_{\mathrm{pres}}$, the pharmacy executes the verification procedure detailed in Algorithm~\ref{alg:A4}. The verification process proceeds through four phases:
+
+\noindent \paragraph*{CL Credential Reconstruction}
+The verifier first reconstructs the base commitments for both the disclosed and hidden attributes (Steps~1-3). Using the provided proof responses $(\tilde{sk}_{\mathrm{pt}}, \{\tilde{m}_i\})$, the verifier computes the partial credential commitment $H''_{\mathrm{hidden}}$. This is subsequently used to reconstruct the CL pairing commitment $A' \in \mathbb{G}_T$ (Step~4), which checks the algebraic consistency of the randomized signature $\sigma'$ with respect to the ephemeral issuer public key $pk_{\mathrm{hp}}^{\mathrm{CL}}$. In this way, the verifier checks consistency with the original signed attribute vector, even though only the attributes in $M_{\mathrm{disclosed}}$ are revealed explicitly.
+
+\noindent \paragraph*{Cryptographic Linkage Verification}
+To prevent the substitution attack described in Section~\ref{subsec:unified_zero_knowledge_proof_generation}, the verifier must ensure that the expiry attribute evaluated in the range-proof component is the same attribute contained in the CL credential. In Step~5, the verifier reconstructs the linkage commitment $R'_{\mathrm{exp}}$ using the specific hidden-attribute response $\tilde{m}_{\mathrm{exp}}$ extracted from the CL proof responses. This step ensures that the expiry value used in the range proof is identical to the value embedded in the credential. Any discrepancy between the credential's expiry attribute and the range-proof expiry attribute yields an invalid reconstructed commitment, since both proof components are bound by the unified challenge $c$.
+
+\noindent \paragraph*{Validity Range Verification}
+Next, the verifier checks that the hidden expiry attribute $m_{\mathrm{exp}}$ corresponds to a valid timestamp relative to the encoded verification-time scalar $\tau_{\mathrm{ver}} = \mathsf{EncodeToField}(T_{\mathrm{ver}})$, namely that
+\[
+\Delta = m_{\mathrm{exp}} - \tau_{\mathrm{ver}} \in [0,B].
+\]
+
+\begin{itemize}
+    \item \textit{Sum Check:} In Step~6, the verifier derives a commitment to the remaining validity window $\Delta$ by subtracting the public time offset $\tau_{\mathrm{ver}} \cdot G$ from the expiry commitment:
+    \[
+    C_{\Delta} = C_{\mathrm{exp}} - \tau_{\mathrm{ver}} \cdot G.
+    \]
+    As established during proof generation, the prover does not reveal $\Delta$ in plaintext and instead provides commitments $\{C_i\}_{i=0}^{\ell-1}$ to its binary decomposition. The verifier aggregates these bit commitments and checks that their sum is algebraically consistent with $C_{\Delta}$. This verifies that the hidden value $\Delta$ is correctly represented as the sum of weighted binary components.
+
+    \item \textit{\(\Sigma\)-OR Verification:} In Step~7, the verifier checks that each commitment \(C_i\) encodes a valid binary contribution. For each \(i\), the verifier evaluates the zero-knowledge \(\Sigma\)-OR proof \cite{cramer1994proofs} showing that \(C_i\) is a commitment to either \(0\) or \(2^i\), corresponding to \(b_i = 0\) or \(b_i = 1\), respectively. The verifier reconstructs the commitments \((R'_{i,0}, R'_{i,1})\) associated with these two cases and checks that the challenge is correctly split:
+    \[
+    c \equiv c_{i,0} + c_{i,1} \pmod{r}.
+    \]
+    This establishes within the verification procedure that each \(C_i\) represents a valid binary contribution (\(b_i \in \{0,1\}\)) and that the bits algebraically sum to the hidden value \(\Delta\).
+\end{itemize}
+
+\noindent \paragraph*{Global Challenge Validation}
+Finally, in Step~8, the verifier aggregates all reconstructed commitments ($A'$, $R'_{\mathrm{exp}}$, $C'_v$, and $\{R'_{i,0}, R'_{i,1}\}_{i=0}^{\ell-1}$) together with the public parameters, the validity-policy inputs $(T_{\mathrm{ver}},B)$, and the public keys $(pk_{\mathrm{hp}}^{\mathrm{CL}}, pk_{\mathrm{pt}})$. The verifier applies the Fiat-Shamir hash function to derive the verifier's challenge $c'$.
+
+If $c = c'$, the proof is accepted as valid and the pharmacy proceeds with dispensing. Otherwise, the proof is rejected, indicating either an invalid credential, a violated validity condition, or a context mismatch.
+
+The interaction between the patient and the pharmacy for unified zero-knowledge proof verification is illustrated in Figure~\ref{fig:zk_proof_verification}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=7cm]{D. Unified Zero-Knowledge Proof Verification.pdf}
+\caption{Sequence diagram illustrating the four-phase unified zero-knowledge proof verification process executed by the Pharmacy}
+\label{fig:zk_proof_verification}
+\end{figure}
+
+
+
+
+\subsection{Accountability and Audit Mechanism}
+\label{subsec:accountability_audit_mechanism}
+
+The objective of this protocol is to provide a cryptographic fallback for regulatory oversight, balancing the privacy provided by anonymous prescriber authorization with the legal accountability required in healthcare systems. While the authorization certificate $\mathsf{auth}_{\mathrm{pres}}$ reduces the risk of routine profiling of prescribers, the system is designed so that malicious behavior (e.g., prescription forgery, coordinated over-prescribing, or malpractice) can be traced back to the responsible HP under authorized audit conditions.
+
+The accountability mechanism is carried out exclusively by the APC, acting as the trusted group manager. The process proceeds through the following phases:
+
+\noindent \paragraph*{Triggering an Audit}
+When a pharmacy, regulatory body, or law-enforcement authority identifies a fraudulent or legally contested prescription, it extracts the authorization certificate
+\[
+\mathsf{auth}_{\mathrm{pres}} =
+\big(pk_{\mathrm{hp}}^{\mathrm{CL}}, \sigma_{\mathrm{grp}}\big)
+\]
+from the prescription package and submits it to the APC together with an audit request. Standard verification with the group public key $gpk$ only establishes that a valid group member authorized the ephemeral CL issuer key $pk_{\mathrm{hp}}^{\mathrm{CL}}$; it does not reveal which healthcare professional generated the signature.
+
+\noindent \paragraph*{Cryptographic Deanonymization}
+Upon receiving a valid audit request, the APC invokes the opening procedure of the BBS04 group signature scheme using the group manager opening key $gmk$. This procedure recovers the signer's membership reference from the group signature $\sigma_{\mathrm{grp}}$. The APC then maps the recovered membership reference to its internal enrollment registry to identify the healthcare professional who authorized the ephemeral CL issuer key $pk_{\mathrm{hp}}^{\mathrm{CL}}$.
+
+\noindent \paragraph*{Identity Resolution and Administrative Action}
+Using its protected enrollment records, the APC resolves the recovered membership reference to the corresponding real-world identity and professional registration details of the responsible healthcare professional. This step is performed only under authorized audit conditions and is not available during routine pharmacy verification. Following successful deanonymization, the APC may initiate administrative or legal action against the offending healthcare professional and revoke the corresponding member key $gsk_{\mathrm{hp}}$ from future participation in the authorized prescriber group.
+
+\noindent \paragraph*{Revocation Distribution and Verification}
+Following a confirmed audit outcome and key revocation, the APC updates a signed revocation list and distributes it to authorized pharmacies through periodic synchronization. Each pharmacy caches the latest signed revocation state and consults it during local verification of the prescriber authorization certificate $\mathsf{auth}_{\mathrm{pres}}$. This approach supports offline prescription checking during routine dispensing and avoids patient-specific online lookups to the APC, which helps limit unnecessary exposure of patient presentation events. Under this design, revocation blocks acceptance of future prescriber authorizations from revoked members during local verification, while leaving the patient-side selective-disclosure workflow unchanged. The overall accountability and audit workflow is illustrated in Figure~\ref{fig:accountability}.
+
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=12cm]{E. Authorized Audit and Deanonymization of Prescriber Identity.pdf}
+\caption{Sequence diagram illustrating authorized audit and deanonymization of prescriber identity by the APC}
+\label{fig:accountability}
+\end{figure}
+
+
+
+\section{Security and Privacy Analysis}
+\label{sec:security_and_privacy_analysis}
+
+This section analyzes the intended security and privacy properties of the
+proposed prescription verification framework under explicit trust and
+adversarial assumptions. The discussion proceeds as follows:
+Section~\ref{subsec:threat_model_and_trust_assumptions} defines the
+trust assumptions and threat model used throughout the analysis,
+Section~\ref{subsec:security_analysis_of_the_proposed_framework}
+then presents the principal system-level security and privacy
+properties of the framework under these assumptions,
+and Section~\ref{subsec:automated_symbolic_verification} complements this
+assumption-based analysis with automated symbolic verification using
+Scyther and Tamarin.
+
+\subsection{Threat Model and Trust Assumptions}
+\label{subsec:threat_model_and_trust_assumptions}
+
+To rigorously evaluate the security and privacy guarantees of the proposed prescription verification framework, explicit trust boundaries and adversarial capabilities must be defined. The security of the system relies on a structured distribution of trust and well-defined assumptions about the behavior of participating entities.
+This subsection is organized as follows:
+Section~\ref{subsubsec:trust_assumptions} presents the trust assumptions
+under which the framework is analyzed, and
+Section~\ref{subsubsec:threat_model} specifies the adversarial model
+considered in the subsequent security and privacy analysis.
+
+\subsubsection{Trust Assumptions}\label{subsubsec:trust_assumptions}
+
+The framework operates under the following trust assumptions, which ensure both systemic accountability and local cryptographic security:
+
+\begin{itemize}
+    \item \textbf{Fully Trusted APC:} The APC serves as the central regulatory authority and group manager. It is assumed to correctly execute system setup and enrollment protocols, securely generate and store the group manager opening key $gmk$, and reliably verify the real-world credentials of HPs. Furthermore, the APC is trusted to invoke the deanonymization (opening) procedure strictly under legally authorized audit conditions and not to arbitrarily reveal HP identities.
+
+    \item \textbf{Trusted Client Endpoints:} The software environments used by Patients and HPs are assumed to function as trusted execution environments. In particular, they are trusted to securely store and process private key material (e.g., $sk_{\mathrm{pt}}$, $sk_{\mathrm{hp}}^{\mathrm{CL}}$, and $gsk_{\mathrm{hp}}$) and to correctly execute local cryptographic operations, including zero-knowledge proof generation and BBS04 group signature signing, without leakage to malware or unauthorized processes.
+
+    \item \textbf{Prescription Policy Integrity:} Public system parameters, including the prescription validity bound $B$ and the verification-time input $T_{\mathrm{ver}}$, are assumed to be globally consistent, securely synchronized, and tamper-evident during verification. The verifier is responsible for providing $T_{\mathrm{ver}}$, which is bound to the proof via the Fiat--Shamir challenge to ensure freshness and prevent replay or time-manipulation attacks.
+\end{itemize}
+
+
+\subsubsection{Threat Model}\label{subsubsec:threat_model}
+
+The security of the framework is evaluated against the following adversarial models, reflecting realistic threats in an electronic prescription ecosystem:
+
+\begin{itemize}
+    \item \textbf{Honest-but-Curious Pharmacies (Verifiers):} Pharmacies are assumed to follow the prescribed verification protocol (Algorithm~\ref{alg:A4}) and dispense medications correctly. However, they may attempt to infer additional information from presented credentials, such as profiling prescribers across transactions or extracting hidden attributes (e.g., the concealed expiry value $m_{\mathrm{exp}}$).
+
+    \item \textbf{Malicious Patients (Provers):} Patients are modeled as fully adversarial entities seeking to bypass regulatory constraints. A malicious patient may attempt to forge prescription credentials, alter attribute values, or manipulate zero-knowledge range proofs to violate the validity constraint ($\Delta \in [0, B]$), thereby redeeming expired or unauthorized prescriptions.
+
+    \item \textbf{Malicious or Compromised HPs:} Although HPs are certified practitioners, they are only partially trusted. A malicious or compromised HP may issue fraudulent prescriptions, participate in over-prescription schemes, or attempt to evade accountability by exploiting the anonymity properties of the group signature scheme.
+
+    \item \textbf{Dolev-Yao Network Adversary:} The system assumes a standard Dolev-Yao adversary with full control over communication channels between all entities (APC, HPs, Patients, and Pharmacies). This adversary can intercept, modify, inject, replay, or block messages. However, the adversary is computationally bounded and unable to break the underlying cryptographic assumptions, including the hardness of bilinear pairing-based constructions, CL signatures, and BBS04 group signatures.
+\end{itemize}
+
+The analysis focuses on cryptographic and protocol-level security properties under the stated adversarial model. Attacks exploiting side-channel leakage, implementation vulnerabilities, or compromise of trusted client environments are not considered. In particular, it is assumed that private keys (e.g., $sk_{\mathrm{pt}}$, $gsk_{\mathrm{hp}}$, and $sk_{\mathrm{hp}}^{\mathrm{CL}}$) are securely stored and not exposed to adversaries. Denial-of-service attacks and traffic analysis are also outside the scope of this work.
+
+
+\subsection{Security Analysis of the Proposed Framework}
+\label{subsec:security_analysis_of_the_proposed_framework}
+
+This subsection summarizes the principal security and privacy properties of the framework under the threat model defined in Section~\ref{subsec:threat_model_and_trust_assumptions}. The statements below are system-level security claims that characterize the intended security and privacy properties of the framework under the stated assumptions. These claims are derived from the protocol design and the assumed security of the underlying cryptographic primitives; they are not presented as full cryptographic reductions, but rather as system-level arguments grounded in the assumed security of the underlying primitives. Each property is therefore stated with respect to the defined adversarial model, the stated trust assumptions, and standard hardness assumptions for the underlying constructions.
+
+Let $\lambda$ denote the global security parameter of the framework. In the setup algorithms, the notation $1^\lambda$ is used in the standard cryptographic sense to indicate that key generation and public-parameter generation are parameterized by $\lambda$. Accordingly, the expressions ``negligible in $\lambda$'' and ``negligible advantage in $\lambda$'' refer to the standard asymptotic notion that an adversary's success probability decreases faster than the inverse of any polynomial in $\lambda$.
+
+Let $HP$ denote the set of enrolled healthcare professionals and $P$ the set of patients. For a prescription credential $\mathsf{cred}_{\mathrm{pres}} = (\mathbf{m}, \sigma)$, let $M_{\mathrm{disclosed}}$ and $M_{\mathrm{hidden}}$ denote the sets of disclosed and hidden attributes, respectively, and let $m_{\mathrm{exp}}$ denote the prescription expiry timestamp embedded in the credential.
+
+
+\paragraph*{Property 1 (Prescription Unforgeability and Authenticity)}
+
+\textbf{Adversary model}
+A probabilistic polynomial-time (PPT) adversary, such as a malicious patient or network attacker, attempting to fabricate or modify a prescription package accepted by the pharmacy.
+
+\textbf{Primitive assumptions}
+Existential unforgeability under chosen-message attack (EUF-CMA) of the CL signature scheme; unforgeability of the BBS group signature scheme.
+
+\textbf{Statement}
+Under the stated assumptions, any PPT adversary has only negligible probability in $\lambda$ of producing a valid authorization certificate $\mathsf{auth}_{\mathrm{pres}}$ and a corresponding prescription credential $\mathsf{cred}_{\mathrm{pres}}$ that are accepted by the pharmacy under the prescribed verification procedure and were not generated by an enrolled healthcare professional $hp \in HP$.
+
+\textbf{Proof sketch}
+Acceptance requires both: (i) a valid BBS group signature $\sigma_{\mathrm{grp}}$ authorizing the ephemeral issuer key $pk_{\mathrm{hp}}^{\mathrm{CL}}$, and (ii) a valid CL signature over the prescription attribute vector under the corresponding issuer key. If an adversary produces an accepted pair without obtaining it from an honest enrolled healthcare professional, then the adversary must either forge a valid CL signature without the corresponding signing key or forge a valid BBS group signature without a valid group membership key. These outcomes would contradict the assumed unforgeability of the underlying primitives. Therefore, accepted prescription packages arise only from authorized issuers, except with negligible probability in $\lambda$ under the stated assumptions.
+
+
+\paragraph*{Property 2 (Prescriber Anonymity and Authorization Unlinkability)}
+
+\textbf{Adversary model}
+An honest-but-curious pharmacy or network observer attempting to identify the prescriber or link multiple authorization certificates to the same healthcare professional.
+
+\textbf{Primitive assumptions}
+Anonymity and unlinkability of the BBS group signature scheme; fresh generation of ephemeral issuer keys.
+
+\textbf{Statement}
+Given two valid authorization certificates $\mathsf{auth}^{(1)}_{\mathrm{pres}}$ and $\mathsf{auth}^{(2)}_{\mathrm{pres}}$, any PPT adversary without access to the group manager opening key $gmk$ has only negligible advantage in $\lambda$ in distinguishing whether they were produced by the same healthcare professional under the stated assumptions.
+
+\textbf{Proof sketch}
+Each prescription issuance uses a freshly generated ephemeral CL issuer key pair $(sk_{\mathrm{hp}}^{\mathrm{CL}}, pk_{\mathrm{hp}}^{\mathrm{CL}})$. The public key is then certified by a BBS group signature, which allows verification that the key was authorized by some enrolled healthcare professional while not revealing which one. Because the BBS signature does not reveal the signer's identity under the anonymity assumption, and because the certified CL issuer key is freshly generated for each prescription, the authorization layer does not expose a persistent issuer identifier across transactions. This limits the adversary's ability to identify or correlate prescribers across independently issued prescriptions, except with negligible advantage in $\lambda$ under the stated assumptions.
+
+
+\paragraph*{Property 3 (Conditional Traceability and Accountability)}
+
+\textbf{Adversary model}
+A malicious or compromised healthcare professional attempting to issue unauthorized prescriptions while avoiding attribution, or an adversary attempting to create an authorization certificate that opens to an honest non-signing member.
+
+\textbf{Primitive assumptions}
+Traceability and non-frameability of the BBS group signature scheme.
+
+\textbf{Statement}
+Under the stated assumptions, for any valid authorization certificate $\mathsf{auth}_{\mathrm{pres}} = (pk_{\mathrm{hp}}^{\mathrm{CL}}, \sigma_{\mathrm{grp}})$, the APC, given the opening key $gmk$ and operating under the trust assumptions of Section~\ref{subsec:threat_model_and_trust_assumptions}, can recover the identity of the issuing healthcare professional $hp \in HP$ using the opening procedure of the BBS group signature scheme. Furthermore, any PPT adversary has only negligible probability in $\lambda$ of producing a valid authorization certificate that opens to an honest healthcare professional who did not generate it.
+
+\textbf{Proof sketch}
+By the traceability property of the BBS scheme, any valid group signature can be opened by the group manager using $gmk$ to recover the signer identity or membership reference. The APC can then use its protected enrollment records to map this reference to the corresponding real-world healthcare professional. By non-frameability, an adversary cannot create a valid group signature that is opened to an honest member who did not generate it, except with negligible probability in $\lambda$ under the stated assumptions. Thus, the protocol supports conditional accountability while preserving prescriber anonymity during routine verification.
+
+
+\paragraph*{Property 4 (Selective Disclosure and Privacy of Hidden Attributes)}
+
+\textbf{Adversary model}
+An honest-but-curious verifier attempting to infer information about the patient, prescription content, or prescriber beyond what is explicitly disclosed during presentation.
+
+\textbf{Primitive assumptions}
+Zero-knowledge property of the CL credential proof of knowledge; hiding property of Pedersen commitments.
+
+\textbf{Statement}
+Under the stated assumptions, any PPT adversary learns no information about the hidden attributes in $M_{\mathrm{hidden}}$ beyond what is implied by the disclosed attributes in $M_{\mathrm{disclosed}}$ and the validity of the proof statement, except with probability negligible in $\lambda$.
+
+\textbf{Proof sketch}
+The proof transcript consists of the disclosed attributes, commitments corresponding to the hidden attributes, and a non-interactive zero-knowledge proof. By the hiding property of Pedersen commitments, the commitment values do not reveal the committed attribute values under the stated assumptions. In addition, by the zero-knowledge property of the CL proof of knowledge and the associated non-interactive construction, there exists a PPT simulator that can generate a transcript indistinguishable from a real proof using only the disclosed attributes and public inputs, without access to the hidden witness values. Therefore, any information obtainable by the adversary from a real execution is also obtainable from the simulated transcript, which does not depend on the concealed attributes themselves. This limits the verifier's view to the disclosed information and the truth of the proved statement.
+
+
+\paragraph*{Property 5 (Validity Soundness and Cross-Component Binding)}
+
+\textbf{Adversary model}
+A malicious patient attempting to validate an expired prescription, or to construct a proof by combining valid sub-components derived from inconsistent expiry values.
+
+\textbf{Primitive assumptions}
+Soundness of the unified non-interactive proof; binding property of Pedersen commitments; collision resistance of the Fiat-Shamir hash function.
+
+\textbf{Statement}
+Let $\tau_{\mathrm{ver}} := \mathsf{EncodeToField}(T_{\mathrm{ver}})$. 
+Under the stated assumptions, any PPT adversary has only negligible probability in $\lambda$ of producing an accepted unified proof transcript when
+\[
+m_{\mathrm{exp}} - \tau_{\mathrm{ver}} \notin [0,B],
+\]
+or when the CL credential proof and the range-proof component are bound to inconsistent underlying values of the expiry attribute $m_{\mathrm{exp}}$.
+
+\textbf{Proof sketch}
+The protocol links the credential proof and the range-proof component through the expiry commitment $C_{\mathrm{exp}}$, the linkage reconstruction step, and a single Fiat-Shamir challenge computed over all commitments and public inputs. A prover attempting to combine a valid credential proof for one expiry value with a range proof constructed over a different value would fail to satisfy the verifier's reconstruction equations and the global challenge check, except by violating the binding or soundness assumptions.
+
+Similarly, if $m_{\mathrm{exp}} - \tau_{\mathrm{ver}}$ lies outside $[0,B]$, the prover cannot generate responses consistent with a valid bit-decomposition-based range proof under the stated assumptions. Therefore, acceptance is limited to proofs derived from a single consistent witness satisfying the prescribed validity interval.
+
+
+\paragraph*{Property 6 (Replay Resistance and Freshness)}
+
+\textbf{Adversary model}
+A PPT network adversary or malicious verifier attempting to replay a previously observed valid proof transcript in a different verification session.
+
+\textbf{Primitive assumptions}
+Soundness of the non-interactive proof construction under the Fiat-Shamir heuristic; inclusion of session-specific context such as a verifier-provided nonce; collision resistance of the hash function.
+
+\textbf{Statement}
+A valid proof transcript generated for one verification session cannot be reused successfully in a different session with a distinct session context, except with probability negligible in $\lambda$ under the stated assumptions.
+
+\textbf{Proof sketch}
+Let $\mathsf{ctx}$ denote the session-specific public context included in the Fiat-Shamir challenge computation, such as a verifier nonce or freshness token. The challenge is derived as a hash over the proof commitments together with $\mathsf{ctx}$. If an adversary replays a transcript generated under context $\mathsf{ctx}_1$ into a different session with context $\mathsf{ctx}_2 \neq \mathsf{ctx}_1$, then the verifier recomputes a different challenge unless the adversary finds a hash collision or produces new proof responses consistent with the new challenge. Under the stated assumptions, both possibilities occur only with probability negligible in $\lambda$. Accordingly, previously observed transcripts are bound to their original session context and do not transfer successfully to distinct verification sessions.
+
+\paragraph*{Property 7 (Patient Presentation Unlinkability)}
+
+\textbf{Adversary model}
+An honest-but-curious pharmacy attempting to determine whether two distinct presentations originate from the same underlying patient credential.
+
+\textbf{Primitive assumptions}
+Randomizability of the CL credential presentation; zero-knowledge property of the non-interactive proof.
+
+\textbf{Statement}
+Assuming that no globally identifying patient attribute is included in $M_{\mathrm{disclosed}}$ and that the adversary does not possess auxiliary identifying information external to the proof transcript, any PPT adversary can distinguish whether two accepted proof presentations originate from the same underlying credential only with negligible advantage in $\lambda$ under the stated assumptions.
+
+\textbf{Proof sketch}
+During each presentation, the patient randomizes the credential proof and generates fresh proof commitments and responses. As a result, two presentations derived from the same underlying credential yield distinct proof transcripts that are computationally unlinkable under the stated assumptions. Because the verifier sees only the disclosed attributes, randomized commitments, and a zero-knowledge proof, repeated presentations do not expose a stable transcript-level identifier, provided that no identifying attribute is intentionally disclosed and no external side information is available. Under these boundary conditions, the adversary's ability to correlate presentations remains negligible in $\lambda$.
+
+
+\subsection{Automated Symbolic Verification of Security and Privacy}
+\label{subsec:automated_symbolic_verification}
+
+To complement the system-level security claims stated in
+Section~\ref{subsec:security_analysis_of_the_proposed_framework},
+the proposed prescription verification framework is analyzed
+using automated symbolic methods. Two tools are employed for
+complementary purposes: Scyther~\cite{cremers2008scyther}
+to analyze protocol-level secrecy, synchronization, and replay-related
+properties of the message flow, and the Tamarin Prover~\cite{meier2013tamarin}
+to model privacy-oriented properties such as presentation unlinkability,
+prescriber indistinguishability, and audit-triggered accountability
+under an explicit symbolic abstraction.
+
+Both analyses are conducted under the Dolev-Yao adversary model
+defined in Section~\ref{subsubsec:threat_model}. In this setting,
+cryptographic primitives are modeled as idealized symbolic operators.
+Accordingly, the results reported in this subsection provide evidence
+that the protocol logic is consistent with the claimed properties
+under the stated symbolic model, but they do not constitute
+computational security proofs. These results do not capture
+computational soundness or the algebraic properties of the underlying
+cryptographic primitives. Instead, they complement the
+assumption-based analysis presented in
+Section~\ref{subsec:security_analysis_of_the_proposed_framework}.
+
+\subsubsection{Protocol-Level Verification in Scyther}
+\label{subsubsec:protocol_level_verification_in_scyther}
+
+The Scyther analysis focuses on the prescription presentation and
+verification exchange between the Patient and the Pharmacy. Because
+Scyther does not natively model the algebraic structure of the unified
+zero-knowledge proof or BBS group signatures, these components
+are abstracted as authenticated symbolic proof objects. This abstraction
+preserves the intended binding relationships among authorization,
+credential ownership, and session context enforced by the protocol.
+
+In particular, the model captures that pharmacy acceptance depends on:
+(i) authorization of the ephemeral CL issuer public key
+$pk_{\mathrm{hp}}^{\mathrm{CL}}$ through the authorization certificate
+$\mathsf{auth}_{\mathrm{pres}} = (pk_{\mathrm{hp}}^{\mathrm{CL}}, \sigma_{\mathrm{grp}})$,
+(ii) binding of the prescription credential to the patient key pair
+$(pk_{\mathrm{pt}}, sk_{\mathrm{pt}})$, and
+(iii) consistency of the proof transcript with a session-specific
+Fiat-Shamir challenge derived from verifier-provided inputs
+(e.g., a nonce).
+
+The following claims were checked in Scyther:
+
+\begin{itemize}
+    \item \textbf{Secrecy (\texttt{Secret}):}
+    Symbolic terms representing hidden prescription attributes
+    (e.g., $m_{\mathrm{exp}}$) and patient secret material
+    (e.g., $sk_{\mathrm{pt}}$) are not derivable by the
+    Dolev-Yao adversary from the observed protocol messages.
+
+    \item \textbf{Replay-related synchronization (\texttt{Nisynch}):}
+    The protocol execution satisfies non-injective synchronization,
+    meaning that each completed session corresponds to a consistent
+    execution trace involving the intended peer, without guaranteeing
+    uniqueness of sessions. In combination with the session-specific
+    challenge inputs included in the modeled transcript, this supports
+    resistance to replay and cross-session message reuse within the
+    symbolic model.
+\end{itemize}
+
+As summarized in Table~\ref{tab:scyther_results}, no attacks were
+found against these claims in the analyzed model. These findings support
+the protocol-level consistency of Properties~5 and~6 and provide partial
+symbolic evidence for the verifier-side confidentiality guarantees
+underlying Property~4. However, mutual authentication and agreement on
+session data between the Patient and Pharmacy, as captured by the
+\texttt{Commit}/\texttt{Running} claims in Scyther, were not established
+in this analysis and are therefore not claimed.
+
+\begin{table}[htbp]
+\centering
+\caption{Summary of Scyther Verification Findings for Prescription Presentation}
+\label{tab:scyther_results}
+\begin{tabular}{|p{2.6cm}|p{5.3cm}|p{2.6cm}|}
+\hline
+\textbf{Security Claim} & \textbf{Interpretation in the Symbolic Model} & \textbf{Threat Addressed} \\ \hline
+\texttt{Secret} & Protected symbolic terms representing hidden prescription data and patient secret material are not derivable by the modeled adversary. & Symbolic information leakage \\ \hline
+\texttt{Nisynch} & The presentation remains tied to a specific session context and peer interaction. & Replay, session confusion \\ \hline
+\end{tabular}
+\end{table}
+
+\subsubsection{Privacy-Oriented Verification in Tamarin}
+\label{subsubsec:privacy_oriented_verification_tamarin}
+
+To analyze privacy and accountability properties beyond protocol-execution
+correctness, a complementary symbolic model was developed in Tamarin.
+The model captures the prescription workflow at an abstract level,
+including: (i) the selective-disclosure proof derived from a CL-signed
+credential with fresh presentation randomness, (ii) the authorization
+certificate issued via BBS group signatures, and (iii) the audit-opening
+capability of the APC.
+
+Because Tamarin does not directly model the algebraic structure of CL
+signatures, range proofs, or group signatures, these components are
+represented as symbolic constructs that preserve their intended binding
+relationships. In particular, the model is designed so that
+authorization, credential ownership, and audit capabilities remain
+correctly linked across protocol steps.
+
+The analysis focuses on whether the observable traces available to an
+adversary differ across designated scenarios rather than on the internal
+cryptographic computations themselves. This supports reasoning about
+privacy properties such as indistinguishability, unlinkability, and
+conditional traceability at the protocol level.
+
+The following privacy-oriented properties were examined:
+
+\begin{enumerate}
+    \item \textbf{Prescriber indistinguishability:}
+    Two traces were compared in which two distinct authorized healthcare
+    professionals issued otherwise equivalent prescriptions. Under the
+    symbolic abstraction, and in the absence of the group manager's
+    opening key $gmk$, the corresponding authorization evidence remains
+    indistinguishable to the adversary.
+
+    \item \textbf{Patient presentation unlinkability:}
+    Two presentations derived from the same underlying prescription
+    credential, but generated with fresh randomness in each presentation,
+    were modeled. The analysis supports that an adversary cannot
+    distinguish between these presentations based solely on the observed
+    presentation data, provided that no globally identifying attribute is
+    disclosed.
+
+    \item \textbf{Conditional traceability:}
+    The model includes an explicit audit action representing lawful
+    invocation of the APC's opening operation using $gmk$. This property
+    was formally verified in Tamarin: identity recovery does not occur in
+    ordinary traces and can arise only in traces where the audit action
+    is triggered.
+\end{enumerate}
+
+Table~\ref{tab:tamarin_results} summarizes these findings. Overall, the
+Tamarin analysis provides symbolic evidence that the modeled protocol
+captures the intended balance between privacy and conditional
+traceability under the stated abstraction.
+
+\begin{table}[htbp]
+\centering
+\caption{Tamarin Verification Findings for Privacy and Accountability Properties}
+\label{tab:tamarin_results}
+\begin{tabular}{|p{3.2cm}|p{4.5cm}|p{2.8cm}|}
+\hline
+\textbf{Property} & \textbf{Symbolic Modeling View} & \textbf{Result} \\ \hline
+\textbf{Authorization executability} & Reachability of an abstract trace in which an enrolled prescriber authorizes an issuer key. & Verified in Tamarin \\ \hline
+\textbf{Presentation executability} & Reachability of an abstract trace in which a patient presents a prescription credential. & Verified in Tamarin \\ \hline
+\textbf{Prescriber indistinguishability} & Observational comparison of traces generated by different authorized prescribers. & Supported under symbolic abstraction \\ \hline
+\textbf{Patient presentation unlinkability} & Observational comparison of independently randomized presentations of the same credential. & Supported under symbolic abstraction \\ \hline
+\textbf{Conditional traceability} & Reachability of identity recovery only after an explicit audit-trigger action. & Verified in Tamarin \\ \hline
+\end{tabular}
+\end{table}
+
+
+
+\section{Performance Measurement and Evaluation}
+\label{sec:performance_measurement_and_evaluation}
+
+This section examines the computational overhead of the proposed
+prescription verification framework using simulation-based evaluation.
+The analysis covers five protocols of the system: healthcare
+professional enrollment, prescription credential issuance, patient proof
+generation, pharmacy proof verification, and authorized audit with
+accountability. The section is organized as follows:
+Section~\ref{subsec:simulation_setup_and_methodology} describes the
+simulation setup and methodology,
+Section~\ref{subsec:simulation_result_evaluation} presents the detailed
+results for each evaluated protocol, and
+Section~\ref{subsec:summary_comparison} summarizes the main performance
+observations.
+
+
+\subsection{Simulation Setup and Methodology}
+\label{subsec:simulation_setup_and_methodology}
+
+The performance evaluation was conducted using a custom-built simulator
+that models the core cryptographic operations of the proposed
+prescription verification framework while excluding network,
+database, and user-interface effects. The objective of the evaluation
+is to characterize cryptographic processing cost under controlled
+synthetic workloads rather than to measure end-to-end deployment
+latency.
+
+All experiments were executed on a Google Cloud \texttt{e2-medium}
+virtual machine equipped with two virtual CPUs (Intel Xeon @ 2.8\,GHz),
+4\,GB of RAM, running Ubuntu 20.04.6 LTS (64-bit). The simulator was
+implemented in Python~3.9.7 and models the principal cryptographic
+operations underlying the framework.
+
+Synthetic input instances were generated for each evaluated workload
+configuration. For healthcare professional enrollment and authorized
+audit, the primary scaling variable is the number of enrolled
+healthcare professionals in the prescriber group. For prescription
+credential issuance, the workload varies with the number of encoded
+prescription attributes. For patient proof generation and pharmacy
+proof verification, it varies with the number of hidden attributes
+involved in selective disclosure.
+
+For each configuration, one synthetic input instance was constructed
+to match the target parameter setting, and the corresponding
+cryptographic procedure was executed 30 times on that instance.
+The reported results represent the average processing latency over these
+30 repeated executions. Repeated runs were used both to reduce the
+effect of short-term system noise in the measurement environment and
+to account for runtime variation arising from randomized cryptographic
+operations (e.g., CL signature randomization and the generation of
+randomized commitments and blinding values during zero-knowledge proof
+construction) within the evaluated procedures.
+
+No network communication, persistent storage access, external
+time-synchronization effects, or user-interface processing were
+included in the reported measurements.
+
+For visual clarity, the figures report average latency values for each
+configuration. Minimum and maximum values were not plotted, since the
+evaluation is intended to summarize overall computational trends under
+the simulated workloads rather than to characterize distributional
+spread in detail.
+
+Accordingly, the reported values should be interpreted as
+simulation-based estimates of cryptographic processing cost under the
+specified synthetic workloads, rather than as end-to-end timings for
+live healthcare deployments. The evaluation does not aim to assess
+system-level performance, deployment feasibility, or usability
+characteristics.
+
+Where relevant, public parameters such as the prescription-validity
+bound and the verification-time input $T_{\mathrm{ver}}$ were treated
+as fixed public inputs to the simulated verifier within each
+experimental run. All experiments were conducted under the trust
+assumptions and threat model stated in
+Section~\ref{subsec:threat_model_and_trust_assumptions}.
+
+
+\subsection{Simulation Result Evaluation}
+\label{subsec:simulation_result_evaluation}
+
+This subsection presents the simulation results for five evaluated
+procedures of the proposed framework:
+healthcare professional enrollment (Section~\ref{subsubsec:healthcare_professional_enrollment}), prescription credential issuance (Section~\ref{subsubsec:issuance_of_prescription_credential}), patient proof
+generation (Section~\ref{subsubsec:patient_pok_generation_for_the_prescription}), pharmacy proof verification (Section~\ref{subsubsec:pharmacy_pok_verification_for_the_prescription}), and authorized audit with
+accountability (Section~\ref{subsubsec:authorized_audit_and_accountability}).
+
+
+\subsubsection{HP Enrollment}
+\label{subsubsec:healthcare_professional_enrollment}
+
+The cryptographic processing overhead incurred during the enrollment of healthcare professionals is evaluated. The measured cost includes both the one-time group
+setup phase and the per-member enrollment operations corresponding to the
+\textsc{Join} procedure.
+
+\paragraph*{Dataset Generation}
+A synthetic enrollment dataset was generated to model medical regulatory
+authorities or hospital systems managing healthcare professional groups
+of varying sizes. The number of enrolled doctors within a single group,
+denoted as $N_{hp}$, was configured such that
+$N_{hp} \in \{10, 100, 1000, 10000\}$.
+
+\paragraph*{Workload}
+For each group size $N_{hp}$, the trusted authority executes the
+healthcare professional enrollment protocol. Cryptographic processing
+latency is measured from the initiation of group setup to the completion
+of member enrollment for all $N_{hp}$ participants. The workload
+comprises a one-time group setup phase to generate the group public key,
+followed by the execution of the \textsc{Join} algorithm of the BBS04
+group signature scheme to generate member-specific signing keys for the
+entire cohort.
+
+\paragraph*{Simulation Results}
+The average cryptographic processing latency increases from 49.18~ms
+($N_{hp}=10$) to 147.60~ms ($N_{hp}=100$), 813.29~ms ($N_{hp}=1000$),
+and 7128.39~ms ($N_{hp}=10000$), as shown in
+Figure~\ref{fig:group-enrollment-latency}. The observed behavior
+indicates an approximately linear growth pattern, consistent with the
+$O(N_{hp})$ complexity of member enrollment. While the initial setup
+introduces a fixed baseline cost, the dominant overhead arises from
+per-doctor cryptographic operations during the enrollment phase.
+Even for large cohorts of 10{,}000 doctors, the measured total latency
+remains compatible with one-time or infrequent administrative
+provisioning within the evaluated scope.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.6\linewidth]{group_enrollment_plot.pdf}
+\caption{Average simulated cryptographic processing latency for healthcare professional enrollment as a function of the number of enrolled healthcare professionals}
+\label{fig:group-enrollment-latency}
+\end{figure}
+
+
+\subsubsection{Issuance of Prescription Credential}
+\label{subsubsec:issuance_of_prescription_credential}
+
+The cryptographic processing overhead incurred during the issuance of a
+privacy-preserving prescription credential is evaluated.
+
+\paragraph*{Dataset Generation}
+A synthetic dataset of prescription records was generated to model clinical
+scenarios requiring varying levels of prescription detail. The complexity of
+the prescription is represented by the number of attributes (e.g., patient
+pseudonym, medication code, dosage, expiration date) within the credential.
+The total number of attributes, denoted as $N_{attr}$, was configured such
+that $N_{attr} \in \{4, 6, 8, 10, 12\}$.
+
+\paragraph*{Workload}
+For each attribute-set size $N_{\mathrm{attr}}$, the healthcare professional's client
+application executes the credential issuance protocol. Cryptographic
+processing latency is measured from the initiation of attribute encoding and
+commitment generation to the completion of credential signature generation
+over the full attribute set. The workload encompasses the generation of
+cryptographic commitments to the attributes and the execution of the CL
+signature issuance algorithm over the complete attribute set. As described in
+Section~\ref{subsec:simulation_setup_and_methodology}, each configuration was
+executed 30 times, and the reported values correspond to the average latency
+over those repeated runs.
+
+\paragraph*{Simulation Results}
+The average cryptographic processing latency increases from 97.27~ms
+($N_{\mathrm{attr}}=4$) to 109.13~ms ($N_{\mathrm{attr}}=6$), 110.14~ms
+($N_{\mathrm{attr}}=8$), 112.53~ms ($N_{\mathrm{attr}}=10$), and 120.90~ms
+($N_{\mathrm{attr}}=12$), as shown in
+Figure~\ref{fig:prescription-issuance-latency}. The results indicate that
+while the computational cost increases with the number of encoded
+attributes, the growth rate remains modest over the evaluated range. The
+dominant cost arises from credential-signature generation, while the
+additional overhead of incorporating more attributes is comparatively
+small.
+
+Across all evaluated configurations, the observed average latency
+remained below 150~ms within the evaluated scope, suggesting that
+credential issuance remains within acceptable computational bounds under
+the evaluated conditions. This behavior further indicates that issuance
+cost is relatively insensitive to moderate increases in attribute
+cardinality, which is desirable for expressive prescription encoding.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.6\linewidth]{prescription_issuance_plot.pdf}
+\caption{Average simulated cryptographic processing latency for prescription credential issuance as a function of the number of encoded attributes.}
+\label{fig:prescription-issuance-latency}
+\end{figure}
+
+
+\subsubsection{Patient PoK Generation for the Prescription}
+\label{subsubsec:patient_pok_generation_for_the_prescription}
+
+The cryptographic processing overhead incurred during the generation of a
+PoK for selective prescription disclosure is evaluated.
+
+\paragraph*{Dataset Generation}
+A synthetic dataset of issued prescription credentials containing a fixed
+total of 8 attributes ($N_{total}=8$) was utilized. To model varying patient
+privacy preferences during the dispensing phase, the complexity of PoK
+generation was evaluated based on the ratio of hidden to disclosed
+attributes. Let $N_{hidden}$ denote the number of attributes concealed
+using zero-knowledge proofs, and $N_{disclosed}$ denote the number of
+attributes revealed in the clear, such that
+$N_{hidden} + N_{disclosed} = 8$. The configurations were evaluated for
+$N_{hidden} \in \{7, 6, 5, 4\}$ (corresponding to
+$N_{disclosed} \in \{1, 2, 3, 4\}$).
+
+\paragraph*{Workload}
+For each configuration, the patient's client application executes the PoK
+generation protocol. Cryptographic processing latency is measured from the
+initiation of credential randomization to the completion of the
+NIZK proof output. The workload includes the
+randomization of the underlying CL signature, the computation of
+cryptographic commitments for the $N_{hidden}$ attributes, and the
+generation of the corresponding NIZK proofs.
+
+\paragraph*{Simulation Results}
+The average cryptographic processing latency decreases from 96.47~ms
+($N_{\mathrm{hidden}}=7$) to 76.89~ms ($N_{\mathrm{hidden}}=6$), 71.87~ms
+($N_{\mathrm{hidden}}=5$), and 68.56~ms ($N_{\mathrm{hidden}}=4$), as shown in
+Figure~\ref{fig:proof-generation-latency}. This inverse relationship
+reflects the mechanics of selective disclosure: hiding an attribute
+requires the generation of commitments and associated zero-knowledge
+proof components, whereas disclosed attributes incur comparatively
+little cryptographic overhead. Consequently, the computational cost
+scales primarily with the number of hidden attributes rather than the
+total credential size.
+
+Even in the most demanding configuration evaluated (hiding 7 out of 8
+attributes), the observed average latency remained below 100~ms within
+the evaluated scope, suggesting that patient-side proof generation
+remains within acceptable computational bounds under the evaluated
+conditions.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.6\linewidth]{proof_generation_plot.pdf}
+\caption{Average simulated cryptographic processing latency for patient proof generation as a function of the number of hidden attributes}
+\label{fig:proof-generation-latency}
+\end{figure}
+
+
+\subsubsection{Pharmacy PoK Verification for the Prescription}
+\label{subsubsec:pharmacy_pok_verification_for_the_prescription}
+
+The cryptographic processing overhead incurred during the verification of a
+PoK for selective prescription disclosure is evaluated.
+
+\paragraph*{Dataset Generation}
+A synthetic dataset of presented prescription proofs was utilized.
+Consistent with the proof generation evaluation, the underlying credential
+contains a fixed total of 8 attributes ($N_{total}=8$). The complexity of
+the verification was evaluated based on the ratio of hidden to disclosed
+attributes, where $N_{hidden} + N_{disclosed} = 8$. The configurations were
+evaluated for $N_{hidden} \in \{7, 6, 5, 4\}$ (corresponding to
+$N_{disclosed} \in \{1, 2, 3, 4\}$).
+
+\paragraph*{Workload}
+For each configuration, the dispensing pharmacy's client application
+executes the PoK verification protocol. Cryptographic processing latency
+is measured from the parsing of the received proof transcript to the final
+acceptance or rejection decision. The workload includes verification of
+the randomized CL signature, recomputation of commitment values
+corresponding to the $N_{hidden}$ attributes, and verification of the
+algebraic proof equations of the NIZK proof.
+
+\paragraph*{Simulation Results}
+The average cryptographic processing latency increases from 154.19~ms
+($N_{\mathrm{hidden}}=4$) to 163.39~ms ($N_{\mathrm{hidden}}=5$),
+166.78~ms ($N_{\mathrm{hidden}}=6$), and 175.20~ms
+($N_{\mathrm{hidden}}=7$), as shown in
+Figure~\ref{fig:proof-verification-latency}. Similar to the proof-generation
+phase, the computational cost scales with the number of hidden attributes,
+as each hidden attribute requires the verifier to recompute commitments and
+evaluate corresponding proof equations, whereas disclosed attributes incur
+comparatively little cryptographic overhead. Verification exhibits a higher
+baseline latency than proof generation due to the cost of pairing-based
+operations required for signature verification and proof validation.
+
+Across all evaluated configurations, the observed average latency remained
+below 200~ms within the evaluated scope, suggesting that verifier-side
+proof checking remains within acceptable computational bounds under the
+evaluated conditions.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.6\linewidth]{proof_verification_plot.pdf}
+\caption{Average simulated cryptographic processing latency for pharmacy proof verification as a function of the number of hidden attributes}
+\label{fig:proof-verification-latency}
+\end{figure}
+
+
+\subsubsection{Authorized Audit and Accountability}
+\label{subsubsec:authorized_audit_and_accountability}
+
+The cryptographic processing overhead incurred during the authorized audit
+and identity recovery phase is evaluated.
+
+\paragraph*{Dataset Generation}
+A synthetic dataset of verified prescription signatures was utilized. To
+evaluate the scalability of the tracing mechanism, the group size of
+enrolled healthcare professionals, denoted as $N_{hp}$, was varied such
+that $N_{hp} \in \{10, 100, 1000, 10000\}$. For each group size
+configuration, valid group signatures were generated by randomly selected
+cohort members to serve as the target for the audit.
+
+\paragraph*{Workload}
+For each group size $N_{hp}$, the trusted regulatory authority executes the
+accountability protocol. Cryptographic processing latency is measured from
+the input of the target signature to the successful extraction of the
+originating healthcare professional's identity. The workload encompasses
+the execution of the \textsc{Open} algorithm of the underlying group
+signature scheme, utilizing the authority's tracing key to break the
+signer's anonymity.
+
+\paragraph*{Simulation Results}
+The average cryptographic processing latency is 1.33~ms ($N_{\mathrm{hp}}=10$),
+1.23~ms ($N_{\mathrm{hp}}=100$), 1.31~ms ($N_{\mathrm{hp}}=1000$), and
+1.27~ms ($N_{\mathrm{hp}}=10000$), as shown in
+Figure~\ref{fig:accountability-cost-latency}. The observed behavior
+indicates that the computational overhead of identity recovery remains
+approximately constant across the evaluated group sizes, consistent with
+the expected $O(1)$ complexity of the opening procedure with respect to
+the number of enrolled members. Because the authority relies on a tracing
+trapdoor rather than performing a linear search through the cohort, the
+accountability process does not materially depend on group size within the
+evaluated range. With the observed average latency remaining close to
+1.3~ms across all configurations, the results suggest that authorized
+identity recovery is computationally lightweight within the evaluated
+scope.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.6\linewidth]{accountability_cost_plot.pdf}
+\caption{Average simulated cryptographic processing latency for authorized identity recovery as a function of the number of enrolled healthcare professionals.}
+\label{fig:accountability-cost-latency}
+\end{figure}
+
+
+\subsection{Summary and Comparative Analysis}
+\label{subsec:summary_comparison}
+
+The evaluation results collectively indicate that the proposed framework
+exhibits predictable cryptographic-processing performance across the evaluated
+phases under simulation. Each component of the system reflects the expected
+behavior of its underlying cryptographic primitives, yielding a coherent
+performance profile across the simulated workflow.
+
+Healthcare professional enrollment shows approximately linear growth with
+respect to the number of participants, consistent with the per-member
+execution of the \textsc{Join} procedure. In contrast, credential issuance
+exhibits only modest sensitivity to attribute-set size, indicating that
+signature generation dominates the computational cost while the inclusion
+of additional attributes incurs comparatively little overhead.
+
+For selective disclosure, both proof generation and proof verification
+indicate that computational cost depends primarily on the number of hidden
+attributes rather than the total credential size. This behavior suggests
+that the framework supports fine-grained privacy control while limiting
+additional cryptographic cost. Although verification introduces a higher
+baseline latency due to pairing-based operations, its scaling behavior
+remains consistent over the evaluated range.
+
+Finally, the accountability mechanism shows approximately constant
+processing cost across the evaluated group sizes, consistent with the use
+of a trapdoor-based opening procedure. This indicates that audit-related
+identity recovery does not materially depend on group size within the
+evaluated scope.
+
+Overall, the results suggest that the framework balances expressiveness,
+privacy, and computational cost within the evaluated scope. The measured
+costs are dominated by well-defined cryptographic operations and scale in
+a manner consistent with their intended design. These results reflect
+cryptographic-processing latency under controlled experimental conditions
+and do not account for network, storage, or user-interface overheads in a
+full system deployment.
+
+
+\section{Discussion, Conclusion and Future Work}
+\label{sec:discussion_conclusion_and_future_work}
+
+This paper addresses a key tension in electronic prescription workflows: pharmacy verification must establish prescription legitimacy and regulatory compliance, yet medication dispensing should not require broad disclosure of prescription information beyond what is needed for the immediate transaction. Conventional approaches based on the presentation of the full prescription record and persistent identifiers support authenticity and accountability checks. However, they also expose more information than is typically necessary during dispensing. The framework proposed in this paper approaches this problem as a system design challenge by combining anonymous-yet-accountable prescriber authorization, selective disclosure of prescription attributes, and privacy-preserving verification of prescription validity within a unified dispensing workflow.
+
+From a system perspective, the framework contributes three capabilities that are difficult to achieve simultaneously in conventional electronic prescription systems. First, it reduces systematic over-disclosure by allowing the patient to reveal only the prescription attributes required for dispensing. Second, it limits prescriber linkability during normal operation while still preserving traceability under authorized audit conditions. Third, it integrates prescription validity checking with credential verification so that policy compliance can be established without disclosing the protected attribute on which the decision depends. Taken together, these properties move prescription verification away from coarse-grained document exposure toward a more privacy-preserving verification model that remains compatible with accountability requirements in healthcare environments. The framework is also examined under an explicit threat model and trust assumptions, clarifying the conditions under which its intended security and privacy properties are expected to hold.
+
+The proposed framework should be understood in light of its assumptions and scope. The framework assumes trusted setup and key-management procedures for the underlying credential and authorization components, as well as trusted behavior from the designated authorities responsible for enrollment, issuance, and authorized tracing. In addition, the current evaluation focuses on cryptographic and protocol-level performance under simulated workloads rather than deployment in a live healthcare environment. As a result, the reported measurements should be interpreted as evidence of computational cost within the evaluated scope, rather than as a complete end-to-end deployment study. Operational concerns such as revocation, interoperability with existing e-prescription infrastructures, and large-scale lifecycle management of credentials would require further engineering and policy integration in real-world deployments. Residual risks include reliance on trusted authorities for key management and traceability, potential compromise of endpoint devices holding private keys, and the possibility of misuse or overreach in authorized audit procedures.
+
+Within these limits, the results suggest that privacy-preserving prescription verification can be structured as a viable system-level approach under the stated assumptions and evaluated scope, rather than treated solely as an abstract cryptographic goal. The framework illustrates how selective disclosure, hidden-attribute policy checking, and conditional traceability can be coordinated to support dispensing-time verification while reducing routine exposure of the complete prescription record and the prescriber's persistent identity. This system-oriented perspective is particularly relevant in healthcare settings, where privacy requirements, regulatory accountability, and operational considerations must be addressed together.
+
+In conclusion, this paper presents a privacy-preserving framework for prescription verification that reduces unnecessary disclosure during medication dispensing while preserving accountability and compliance requirements. The security and privacy analysis, together with the performance evaluation, indicate that the design operates within acceptable computational bounds under the stated assumptions and evaluated scope. More broadly, the work suggests that privacy protection can be incorporated into electronic prescription workflows without requiring healthcare systems to abandon the verification and oversight functions on which safe dispensing depends.
+
+A natural direction for future work is to extend the framework from single-prescription verification to the enforcement of longitudinal medication-dispensing thresholds in a privacy-preserving manner. While the present design focuses on prescription legitimacy, patient ownership, and dispensing-time validity, threshold enforcement introduces an additional design challenge: verifying compliance against prior dispensing events without exposing patient identity or longitudinal medication history. One possible extension is to augment the framework with a cryptographic state model that represents recent dispensing history through commitments and proves threshold compliance using zero-knowledge techniques. This would broaden the framework from pointwise prescription verification to longitudinal dispensing control while preserving the general design objective of minimizing unnecessary information disclosure during dispensing.
+
+
+\appendix
+
+\section{Modified CL-Credential Proof of Knowledge with Range Validity Constraint}
+\label{sec:modified_cl_credential_proof_of_knowledge_with_range_validity_constraint}
+
+This appendix presents the modified proof-of-knowledge protocol used in the proposed framework to prove both possession of a valid CL credential and compliance with the prescription-validity constraint. The construction operates in the same bilinear setting as the standard CL signature proof, with public parameters
+\[
+(r,\mathbb{G}_1,\mathbb{G}_2,\mathbb{G}_T,e,g_1,g_2,pk_{\mathrm{hp}}^{\mathrm{CL}},H_1,\ldots,H_L).
+\]
+All scalar values in the construction, including credential attributes, witness values, Fiat--Shamir challenges, and response values, are defined over the scalar field $\mathbb{Z}_r$ associated with the bilinear group.
+
+In addition, the range-proof component uses two publicly known generators
+\[
+G, H \in \mathbb{G}_1,
+\]
+chosen such that the discrete logarithm relation between them is unknown, enabling Pedersen commitments.
+
+The verifier also knows the verification-time input $T_{\mathrm{ver}}$, the index of the expiry attribute $m_{\mathrm{exp}}$, and the maximum validity bound $B$, which represents the publicly defined prescription-validity window established by the relevant medication regulatory authority.
+
+The expiry attribute \(m_{\mathrm{exp}}\) and the verification-time input \(T_{\mathrm{ver}}\) originate as integer timestamps defined over a bounded domain. Let
+\[
+m_{\mathrm{exp}},\, T_{\mathrm{ver}} \in [0, 2^\tau)
+\]
+for some fixed parameter \(\tau\). These values are encoded injectively (i.e., mapped to distinct elements) into the scalar field \(\mathbb{Z}_r\) for use in the proof system. It is assumed that
+\[
+2^\tau + B < r,
+\]
+so that subtraction between encoded values does not incur modular wraparound within the validity range.
+
+Accordingly, the prover must demonstrate that
+\[
+\tau_{\mathrm{ver}} := \mathsf{EncodeToField}(T_{\mathrm{ver}}) \in \mathbb{Z}_r,
+\]
+and
+\[
+\Delta = m_{\mathrm{exp}} - \tau_{\mathrm{ver}} \in [0,B],
+\]
+with all subsequent algebraic proof relations in this appendix expressed using the encoded scalar $\tau_{\mathrm{ver}}$ (not the raw timestamp $T_{\mathrm{ver}}$),
+where $\Delta$ is interpreted in the integer domain, and its representation in $\mathbb{Z}_r$ preserves this semantics for all values relevant to the range constraint.
+
+To support this proof, \(\Delta\) is represented using
+\[
+\ell = \left\lceil \log_2(B+1) \right\rceil
+\]
+binary digits. Because \(\Delta\) is not revealed directly but is instead represented inside algebraic commitments, the verifier cannot inspect its bit representation natively. The purpose of this binary decomposition is therefore not to encode time itself, but to enable zero-knowledge enforcement of the interval constraint on \(\Delta\) by proving that each hidden bit \(b_i\) is binary (\(b_i \in \{0,1\}\)).
+
+Concretely, the range-proof sub-protocol works as follows. The prover commits to each bit of \(\Delta\) using Pedersen commitments \(C_i = (b_i \cdot 2^i)G + r_i H\). For each \(C_i\), a \(\Sigma\)-OR proof shows that the committed coefficient is either \(0\) or exactly \(2^i\) (i.e., the bit \(b_i\) is well-formed). A separate linear sum proof then shows that the committed bits algebraically add up to the hidden \(\Delta\). This sub-protocol re-uses the same blinded witness \(m'_{\mathrm{exp}}\) that appears in the CL hidden-attribute proof, ensuring perfect binding between the credential and the range component.
+
+The binary variables \(b_0, \ldots, b_{\ell-1} \in \{0,1\}\) are encoded as elements of \(\mathbb{Z}_r\), and their Boolean nature is enforced algebraically by requiring that each \(b_i\) satisfies \(b_i(b_i-1)=0\) over \(\mathbb{Z}_r\).
+
+The objective of the modified proof is to convince the verifier that the prover possesses a valid CL credential containing the hidden expiry attribute \(m_{\mathrm{exp}}\), and that this attribute satisfies the range predicate
+\[
+\tau_{\mathrm{ver}} := \mathsf{EncodeToField}(T_{\mathrm{ver}}) \in \mathbb{Z}_r, \qquad
+\Delta = m_{\mathrm{exp}} - \tau_{\mathrm{ver}} \in [0,B],
+\]
+without revealing the exact value of \(m_{\mathrm{exp}}\). To prevent substitution attacks, the proof binds the CL hidden-attribute proof and the range-proof component by using the same blinded witness \(m'_{\mathrm{exp}}\) in both the CL proof and the auxiliary linkage commitment \(R_{\mathrm{exp}}\), and by incorporating all commitments into a single Fiat-Shamir challenge.
+
+The complete proof-generation procedure, which interleaves the CL credential proof with the range-proof sub-protocol, is given in Algorithm~\ref{alg:A3}. The range-proof component re-uses the blinded expiry witness \(m'_{\mathrm{exp}}\) already generated for the CL proof (see Step~2), thereby guaranteeing the cross-component consistency enforced during verification.
+
+
+\begin{algorithm}[t]
+\caption{Zero-Knowledge Proof Generation for Hidden Attributes and Range Validity}
+\label{alg:A3}
+\footnotesize
+\begin{algorithmic}[1]
+\Function{ZKProofHiddenAndRange}{$\sigma,\; sk_{\mathrm{pt}},\; \{m_i\}_{i \in M_{\mathrm{hidden}}},\; m_{\mathrm{exp}},\; pk_{\mathrm{hp}}^{\mathrm{CL}},\; pk_{\mathrm{pt}},\; T_{\mathrm{ver}},\; B,\; \mathrm{nonce}$}
+
+    \State \textit{Step 0. Encode the verification-time input as a scalar in $\mathbb{Z}_r$}
+    \State $\tau_{\mathrm{ver}} = \mathsf{EncodeToField}(T_{\mathrm{ver}}) \in \mathbb{Z}_r$
+
+    \State \textit{Step 1. Select a random value $r_{\mathrm{rand}}$ to randomize the original CL signature $\sigma$}
+    \State $r_{\mathrm{rand}} \xleftarrow{\$} \mathbb{Z}_r$
+    \State $\sigma' = \sigma + r_{\mathrm{rand}} g_1 \in \mathbb{G}_1$
+
+    \State \textit{Step 2. Select random blinding values $r'_{\mathrm{rand}},\, sk'_{\mathrm{pt}},\, m'_i$ to blind the signature randomization factor, the patient's private key, and the hidden credential attributes}
+    \State $r'_{\mathrm{rand}} \xleftarrow{\$} \mathbb{Z}_r$, \quad $sk'_{\mathrm{pt}} \xleftarrow{\$} \mathbb{Z}_r$
+    \For{$i \in M_{\mathrm{hidden}}$}
+        \State $m'_i \xleftarrow{\$} \mathbb{Z}_r$ \Comment{Includes $m'_{\mathrm{exp}}$}
+    \EndFor
+
+    \State \textit{Step 3. Compute expiry and linkage commitments in $\mathbb{G}_1$}
+    \State $r_{\mathrm{exp}} \xleftarrow{\$} \mathbb{Z}_r$
+    \State $C_{\mathrm{exp}} = m_{\mathrm{exp}} \cdot G + r_{\mathrm{exp}} \cdot H$ \Comment{Pedersen commitment to expiry}
+    \State $r'_{\mathrm{exp}} \xleftarrow{\$} \mathbb{Z}_r$
+    \State $R_{\mathrm{exp}} = m'_{\mathrm{exp}} \cdot G + r'_{\mathrm{exp}} \cdot H$ \Comment{Linkage commitment sharing $m'_{\mathrm{exp}}$}
+
+    \State \textit{Step 4. Compute $\Delta = m_{\mathrm{exp}} - \tau_{\mathrm{ver}}$ (integer-domain subtraction under the non-wrap assumption $2^\tau + B < r$), enforce the validity interval, then decompose into bits and commit for the range proof}
+    \State $\Delta = m_{\mathrm{exp}} - \tau_{\mathrm{ver}}$
+    \If{$\Delta \notin [0,B]$}
+        \State \textbf{abort} proof generation
+    \EndIf
+    \State Compute $\ell = \left\lceil \log_2(B+1) \right\rceil$
+    \State Decompose $\Delta$ into $\ell$ bits: $(b_{\ell-1}, \dots, b_1, b_0)$ where $b_i \in \{0,1\}$
+    \For{$i = 0$ to $\ell-1$}
+        \State $r_i \xleftarrow{\$} \mathbb{Z}_r$
+        \State $C_i = (b_i 2^i)\cdot G + r_i \cdot H$
+    \EndFor
+    \State $k = \sum_{i=0}^{\ell-1} r_i - r_{\mathrm{exp}} \pmod r$
+
+    \State \textit{Step 5. Generate $\Sigma$-OR commitments to prove that each committed value encodes a valid binary contribution~\cite{cramer1994proofs}}
+    \State $v \xleftarrow{\$} \mathbb{Z}_r$
+    \State $C_v = v \cdot H$
+    \For{$i = 0$ to $\ell-1$}
+        \State Set $Y_{i,0} = C_i$ and $Y_{i,1} = C_i - 2^i \cdot G$
+        \If{$b_i = 0$}
+            \State $w_{i,0} \xleftarrow{\$} \mathbb{Z}_r$, compute $R_{i,0} = w_{i,0} \cdot H$
+            \State $c_{i,1}, s_{i,1} \xleftarrow{\$} \mathbb{Z}_r$, compute $R_{i,1} = s_{i,1} \cdot H - c_{i,1} \cdot Y_{i,1}$
+        \Else \Comment{$b_i = 1$}
+            \State $w_{i,1} \xleftarrow{\$} \mathbb{Z}_r$, compute $R_{i,1} = w_{i,1} \cdot H$
+            \State $c_{i,0}, s_{i,0} \xleftarrow{\$} \mathbb{Z}_r$, compute $R_{i,0} = s_{i,0} \cdot H - c_{i,0} \cdot Y_{i,0}$
+        \EndIf
+    \EndFor
+
+    \algstore{zkhiddenrangegeneric}
+\end{algorithmic}
+\end{algorithm}
+
+
+\begin{algorithm}[t]
+\ContinuedFloat
+\caption[]{Zero-Knowledge Proof Generation for Hidden Attributes and Range Validity (continued)}
+\footnotesize
+\begin{algorithmic}[1]
+    \algrestore{zkhiddenrangegeneric}
+
+    \State \textit{Step 6. Compute the CL proof commitment $A$ using the blinded witnesses. The prover aggregates the blinded hidden attributes $m'_i$ and combines them with the blinded patient secret key $sk'_{\mathrm{pt}}$ to form the hidden witness commitment $H'_{\mathrm{hidden}}$}
+    \State $H'_{m_{\mathrm{hidden}}} = \sum_{i \in M_{\mathrm{hidden}}} m'_i H_i$
+    \State $H'_{\mathrm{hidden}} = (sk'_{\mathrm{pt}} \cdot g_1) + H'_{m_{\mathrm{hidden}}} \in \mathbb{G}_1$
+    \State $A = e(g_1, g_2)^{r'_{\mathrm{rand}}} \cdot e(H'_{\mathrm{hidden}}, pk_{\mathrm{hp}}^{\mathrm{CL}}) \in \mathbb{G}_T$
+
+    \State \textit{Step 7. Compute the unified challenge $c$ using the Fiat-Shamir transformation by hashing all commitments from both the CL credential proof and the range proof, thereby binding the two proof components to the same hidden witnesses}
+    \State $c = \mathsf{Hash}(\sigma' \parallel A \parallel C_{\mathrm{exp}} \parallel R_{\mathrm{exp}} \parallel C_0 \parallel \dots \parallel C_{\ell-1} \parallel C_v \parallel R_{0,0} \parallel \dots \parallel R_{\ell-1,1} \parallel pk_{\mathrm{hp}}^{\mathrm{CL}} \parallel pk_{\mathrm{pt}} \parallel \tau_{\mathrm{ver}} \parallel B \parallel \mathrm{nonce}) \in \mathbb{Z}_r$
+
+    \State \textit{Step 8. Compute the response values $\tilde{r}_{\mathrm{rand}}, \tilde{sk}_{\mathrm{pt}}, \{\tilde{m}_i\}_{i \in M_{\mathrm{hidden}}}$ (including $\tilde{m}_{\mathrm{exp}}$), $\tilde{r}_{\mathrm{exp}}$, $s$, and the $\Sigma$-OR responses $\{c_{i,0}, c_{i,1}, s_{i,0}, s_{i,1}\}_{i=0}^{\ell-1}$ using the unified challenge $c$}
+    \State $\tilde{r}_{\mathrm{rand}} = r'_{\mathrm{rand}} + c \cdot r_{\mathrm{rand}} \pmod r$
+    \State $\tilde{sk}_{\mathrm{pt}} = sk'_{\mathrm{pt}} + c \cdot sk_{\mathrm{pt}} \pmod r$
+    \For{$i \in M_{\mathrm{hidden}}$}
+        \State $\tilde{m}_i = m'_i + c \cdot m_i \pmod r$ \Comment{Includes $\tilde{m}_{\mathrm{exp}}$}
+    \EndFor
+    \State $\tilde{r}_{\mathrm{exp}} = r'_{\mathrm{exp}} + c \cdot r_{\mathrm{exp}} \pmod r$ \Comment{Linkage response}
+    \State $s = v + k \cdot c \pmod r$ \Comment{Range-sum response}
+
+    \For{$i = 0$ to $\ell-1$} \Comment{$\Sigma$-OR responses}
+        \If{$b_i = 0$}
+            \State $c_{i,0} = c - c_{i,1} \pmod r$
+            \State $s_{i,0} = w_{i,0} + c_{i,0} \cdot r_i \pmod r$
+        \Else
+            \State $c_{i,1} = c - c_{i,0} \pmod r$
+            \State $s_{i,1} = w_{i,1} + c_{i,1} \cdot r_i \pmod r$
+        \EndIf
+    \EndFor
+
+    \State \textit{Step 9. Return the complete proof parameters}
+    \State \textbf{return} $(\sigma', c, \tilde{r}_{\mathrm{rand}}, \tilde{sk}_{\mathrm{pt}}, \{\tilde{m}_i\}_{i \in M_{\mathrm{hidden}}}, C_{\mathrm{exp}}, \tilde{r}_{\mathrm{exp}},$
+    \Statex \hspace{3.3em} $\{C_i\}_{i=0}^{\ell-1}, C_v, s, \{c_{i,0}, c_{i,1}, s_{i,0}, s_{i,1}\}_{i=0}^{\ell-1})$
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+
+\begin{algorithm}[t]
+\caption{Zero-Knowledge Proof Verification for Hidden Attributes and Range Validity}
+\label{alg:A4}
+\begin{algorithmic}[1]
+\Function{VerifyZKProofHiddenAndRange}{$(\sigma', c, \tilde{r}_{\mathrm{rand}}, \tilde{sk}_{\mathrm{pt}})$}
+\Statex \hspace{\algorithmicindent}$\{\tilde{m}_i\}_{i \in M_{\mathrm{hidden}}}, \{m_i\}_{i \in M_{\mathrm{disclosed}}}, C_{\mathrm{exp}}, \tilde{r}_{\mathrm{exp}}, \{C_i\}_{i=0}^{\ell-1}, s,$
+\Statex \hspace{\algorithmicindent}$\{c_{i,0}, c_{i,1}, s_{i,0}, s_{i,1}\}_{i=0}^{\ell-1}, pk_{\mathrm{hp}}^{\mathrm{CL}}, pk_{\mathrm{pt}}, T_{\mathrm{ver}}, B, \mathrm{nonce}$
+
+    \State \textit{Step 0. Encode the verification-time input as a scalar in $\mathbb{Z}_r$}
+    \State $\tau_{\mathrm{ver}} = \mathsf{EncodeToField}(T_{\mathrm{ver}}) \in \mathbb{Z}_r$
+
+    \State \textit{Step 1. Compute the disclosed-attribute commitment component $H_{\mathrm{disclosed}}$ from $\{m_i\}_{i \in M_{\mathrm{disclosed}}}$}
+    \State $H_{\mathrm{disclosed}} = 0_{\mathbb{G}_1}$
+    \For{$i \in M_{\mathrm{disclosed}}$}
+        \State $H_{\mathrm{disclosed}} = H_{\mathrm{disclosed}} + m_i H_i$
+    \EndFor
+
+    \State \textit{Step 2. Compute the aggregate commitment $H_{\tilde{m}_{\mathrm{hidden}}}$ for the hidden-attribute responses}
+    \State $H_{\tilde{m}_{\mathrm{hidden}}} = 0_{\mathbb{G}_1}$
+    \For{$i \in M_{\mathrm{hidden}}$}
+        \State $H_{\tilde{m}_{\mathrm{hidden}}} = H_{\tilde{m}_{\mathrm{hidden}}} + \tilde{m}_i H_i$
+    \EndFor
+
+    \State \textit{Step 3. Compute the reconstructed partial credential commitment $H''_{\mathrm{hidden}}$}
+    \State $H''_{\mathrm{hidden}} = (\tilde{sk}_{\mathrm{pt}} \cdot g_1) + H_{\tilde{m}_{\mathrm{hidden}}} \in \mathbb{G}_1$
+
+    \State \textit{Step 4. Reconstruct the CL pairing commitment $A'$ in $\mathbb{G}_T$ using the CL hidden-attribute verification relation}
+    \State $A' = \mathrm{ProofRelation}^{-c} \cdot \mathrm{RandomizerTerm} \cdot \mathrm{HiddenWitnessTerm} \in \mathbb{G}_T$ \Comment{Equation~\ref{eq:A_prime_detailed}}
+
+    \State \textit{Step 5. Reconstruct the linkage commitment $R'_{\mathrm{exp}}$}
+    \State \Comment{Extract $\tilde{m}_{\mathrm{exp}}$ from $\{\tilde{m}_i\}_{i \in M_{\mathrm{hidden}}}$}
+    \State $R'_{\mathrm{exp}} = \tilde{m}_{\mathrm{exp}} \cdot G + \tilde{r}_{\mathrm{exp}} \cdot H - c \cdot C_{\mathrm{exp}} \in \mathbb{G}_1$
+
+    \State \textit{Step 6. Reconstruct the range-proof sum commitment $C'_v$}
+    \State $C_{\Delta} = C_{\mathrm{exp}} - \tau_{\mathrm{ver}} \cdot G$
+    \State $C_{\mathrm{sum}} = \left(\sum_{i=0}^{\ell-1} C_i\right) - C_{\Delta} \in \mathbb{G}_1$
+    \State $C'_v = s \cdot H - c \cdot C_{\mathrm{sum}} \in \mathbb{G}_1$
+
+    \algstore{zkverifyhiddenrangegeneric}
+\end{algorithmic}
+\end{algorithm}
+
+
+\begin{algorithm}[t]
+\ContinuedFloat
+\caption[]{Zero-Knowledge Proof Verification for Hidden Attributes and Range Validity (continued)}
+\begin{algorithmic}[1]
+    \algrestore{zkverifyhiddenrangegeneric}
+
+    \State \textit{Step 7. Reconstruct the $\Sigma$-OR commitments and check that the branch challenges are consistent with the global challenge $c$}
+    \For{$i = 0$ to $\ell-1$}
+        \State \textbf{Check:} $c \stackrel{?}{=} c_{i,0} + c_{i,1} \pmod r$
+        \If{check fails}
+            \State \textbf{reject} proof
+        \EndIf
+
+        \State $Y_{i,0} = C_i$
+        \State $Y_{i,1} = C_i - 2^i \cdot G$
+        \State $R'_{i,0} = s_{i,0} \cdot H - c_{i,0} \cdot Y_{i,0} \in \mathbb{G}_1$
+        \State $R'_{i,1} = s_{i,1} \cdot H - c_{i,1} \cdot Y_{i,1} \in \mathbb{G}_1$
+    \EndFor
+
+    \State \textit{Step 8. Recompute the global challenge $c'$ using the Fiat-Shamir hash and check that it matches the prover's challenge $c$}
+    \State $c' = \mathsf{Hash}(\sigma' \parallel A' \parallel C_{\mathrm{exp}} \parallel R'_{\mathrm{exp}} \parallel C_0 \parallel \dots \parallel C_{\ell-1} \parallel C'_v \parallel R'_{0,0} \parallel \dots \parallel R'_{\ell-1,1} \parallel pk_{\mathrm{hp}}^{\mathrm{CL}} \parallel pk_{\mathrm{pt}} \parallel \tau_{\mathrm{ver}} \parallel B \parallel \mathrm{nonce}) \in \mathbb{Z}_r$
+
+    \If{$c = c'$}
+        \State \textbf{accept} the proof as valid
+    \Else
+        \State \textbf{reject} the proof
+    \EndIf
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+
+
+
+
+\begin{equation}
+\label{eq:A_prime_detailed}
+\begin{aligned}
+A' &= \mathrm{ProofRelation}^{-c} \cdot \mathrm{RandomizerTerm} \cdot \mathrm{HiddenWitnessTerm} \\[6pt]
+%
+\mathrm{ProofRelation}
+  &= \frac{e(\sigma', g_2)}{e(H_{\mathrm{disclosed}}, pk_{\mathrm{hp}}^{\mathrm{CL}})} \\[3pt]
+  &= \frac{e(\sigma + r_{\mathrm{rand}} g_1, g_2)}{e(H_{\mathrm{disclosed}}, pk_{\mathrm{hp}}^{\mathrm{CL}})} \\[3pt]
+  &= \frac{e(\sigma, g_2)\cdot e(g_1, g_2)^{r_{\mathrm{rand}}}}{e(H_{\mathrm{disclosed}}, pk_{\mathrm{hp}}^{\mathrm{CL}})} \\[3pt]
+  &= \frac{e(H_m, pk_{\mathrm{hp}}^{\mathrm{CL}})\cdot e(g_1, g_2)^{r_{\mathrm{rand}}}}{e(H_{\mathrm{disclosed}}, pk_{\mathrm{hp}}^{\mathrm{CL}})} \\[3pt]
+  &= e(H_{\mathrm{hidden}}, pk_{\mathrm{hp}}^{\mathrm{CL}})\cdot e(g_1, g_2)^{r_{\mathrm{rand}}}, \\[6pt]
+%
+\mathrm{RandomizerTerm} &= e(g_1, g_2)^{\tilde{r}_{\mathrm{rand}}}, \\[3pt]
+%
+\mathrm{HiddenWitnessTerm} &= e(H''_{\mathrm{hidden}}, pk_{\mathrm{hp}}^{\mathrm{CL}}), \\[6pt]
+%
+A' &=
+\big(e(H_{\mathrm{hidden}}, pk_{\mathrm{hp}}^{\mathrm{CL}})\cdot e(g_1, g_2)^{r_{\mathrm{rand}}}\big)^{-c}
+\cdot e(g_1, g_2)^{\tilde{r}_{\mathrm{rand}}}
+\cdot e(H''_{\mathrm{hidden}}, pk_{\mathrm{hp}}^{\mathrm{CL}}) \\[6pt]
+%
+&= e(g_1, g_2)^{\tilde{r}_{\mathrm{rand}}-c r_{\mathrm{rand}}}
+   \cdot e(H''_{\mathrm{hidden}}-c H_{\mathrm{hidden}}, pk_{\mathrm{hp}}^{\mathrm{CL}}) \\[6pt]
+%
+&= e(g_1, g_2)^{r'_{\mathrm{rand}}} \cdot e(H'_{\mathrm{hidden}}, pk_{\mathrm{hp}}^{\mathrm{CL}}).
+\end{aligned}
+\end{equation}
+
+
+
+\bibliographystyle{IEEEtran}
+\bibliography{IEEEfull}
+
+\end{document}

@@ -1,0 +1,55 @@
+
+title Privacy-Preserving Prescription Verification Architecture
+direction right
+textSize medium
+
+Governance / Trust Layer [color: purple, icon: shield, label: "Governance / Trust Layer"] {
+  APC [icon: building, label: "Agency for PatientCare\n(APC)\n(System Setup,\nEnrollment,\nAudit Opening,\nRevocation Management,\nMaintains Enrollment Mappings)"]
+  Enrollment Records [icon: folder, label: "Protected\nEnrollment Records"]
+  Signed Revocation State [icon: list, label: "Signed\nRevocation State"]
+}
+
+Operational Participants [color: blue, icon: users, label: "Operational Participants"] {
+  HP [icon: user-check, label: "Healthcare\nProfessional\n(HP)\n(Licensed\nPrescriber)"]
+  Patient [icon: smartphone, label: "Patient\n(Credential\nHolder)"]
+  Pharmacy [icon: clipboard-check, label: "Pharmacy\n(Verifier /\nDispenser)"]
+}
+
+Cryptographic Mechanisms [color: green, icon: lock, label: "Cryptographic Mechanisms"] {
+  BBSAuth [icon: key, label: "BBS04 Group\nSignature\n(Anonymous\nPrescriber\nAuthorization\nwith\nConditional\nTraceability)"]
+  CLCred [icon: file-text, label: "CL\nPrescription\nCredential\n(Selective\nDisclosure)"]
+  UnifiedProof [icon: check-circle, label: "Unified NIZK\nProof\n(Credential\nPossession +\nHidden\nValidity\nCheck)"]
+}
+
+Outcome [icon: package, label: "Dispense /\nReject\nDecision"]
+
+
+// Governance relations
+APC > HP: verify licensing +\nissue group membership key
+APC > Pharmacy: issue pharmacy credential
+APC > Signed Revocation State: publish signed\nrevocation state
+
+// Prescription issuance
+HP > Patient: issue\nprescription package
+HP --> BBSAuth: authorize\nephemeral issuer key (CL)
+HP --> CLCred: sign prescription\nattributes
+
+// Presentation and verification
+Patient > Pharmacy: present disclosed\nattributes + unified proof\n+ auth_pres
+Patient --> CLCred: store prescription\ncredential
+Patient --> UnifiedProof: generate unified\nproof
+Pharmacy --> BBSAuth: verify issuer\nauthorization (BBS)
+Pharmacy --> CLCred: verify credential\nrelation
+Pharmacy --> UnifiedProof: verify proof\nconsistency
+Pharmacy > Outcome: final dispense /\nreject decision
+
+// Accountability path
+Pharmacy --> APC: authorized audit\nrequest
+APC --> Enrollment Records: open signer\nidentity
+APC --> Signed Revocation State: update revocation state\nafter confirmed action
+
+
+legend {
+  [connection: ">", label: "Operational / credential / data flow"]
+  [connection: "-->", label: "Verification / logical dependency / audit control"]
+}
